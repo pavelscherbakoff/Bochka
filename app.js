@@ -1,6 +1,6 @@
 // Бочка — готов ли выдержанный дистиллят
 'use strict';
-const VERSION = 2;          // номер выпуска приложения
+const VERSION = 3;          // номер выпуска приложения
 const DATA_VERSION = 1;     // номер версии структуры данных (см. CLAUDE.md)
 const LS_KEY = 'bochka.v1'; // не менять: по другому ключу старые данные не найдутся
 const M = window.Model;
@@ -42,6 +42,7 @@ function ensureState() {
     for (const [k, d] of [['volume', 20], ['abv', 62], ['fill', 1]]) if (!Number.isFinite(b[k]) || b[k] <= 0) b[k] = d;
     if (typeof b.name !== 'string') b.name = '';
     if (typeof b.notes !== 'string') b.notes = '';
+    if (b.dims != null && !(b.dims && typeof b.dims === 'object' && ['h', 'bilge', 'head'].every(k => Number.isFinite(b.dims[k]) && b.dims[k] > 0))) b.dims = null;
     if (!M.isoOk(b.start)) b.start = today();
     if (b.done != null && !M.isoOk(b.done)) b.done = null;
     if (!Array.isArray(b.tastings)) b.tastings = [];
@@ -218,7 +219,9 @@ function barrelView(b) {
       <h2>Параметры</h2>
       <ul class="kv">
         ${row('Что', sp.name)}
-        ${row('Объём', `${fmtNum(b.volume)} л · ×${fmtNum(fac.volume, 2)}`)}
+        ${row('Объём', `${fmtNum(b.volume)} л`)}
+        ${row(b.dims ? `Дерево на литр (по размерам ${fmtNum(b.dims.h)} × ${fmtNum(b.dims.bilge)} × ${fmtNum(b.dims.head)} см)` : 'Дерево на литр',
+          `${Math.round(M.contact(b).sv)} см² · ×${fmtNum(fac.volume, 2)}`)}
         ${row('Обжиг', `${CHARS[b.char].name} · ×${fmtNum(fac.char, 2)}`)}
         ${row('Заливка', `${fillName(b.fill)} · ×${fmtNum(fac.fill, 2)}`)}
         ${row('Крепость заливки', `${fmtNum(b.abv)}% · ×${fmtNum(fac.abv, 2)}`)}
@@ -237,8 +240,10 @@ function howCard() {
   return `<details class="card how"><summary>Как считается</summary>
     <p>Прогноз — по четырём параметрам бочки. За эталон взята бочка 200 л, новая, средний обжиг, заливка 62%:
       в ней самогон готов за 1 год, виски — за 3 года.</p>
-    <p><b>1. Объём.</b> Чем меньше бочка, тем больше дерева на литр: скорость ∝ (200 / V)<sup>1/3</sup>.
-      20 л ≈ в 2,2 раза быстрее бочки на 200 л, 5 л — в 3,4 раза.</p>
+    <p><b>1. Объём → площадь дерева.</b> Скорость пропорциональна площади соприкосновения дистиллята с дубом
+      на литр. У бочки 200 л это ≈ ${Math.round(M.REF_SV)} см²/л. Если указаны размеры бочки, площадь считается по ним
+      (боковина с выпуклостью и два дна, изнутри — минус толщина клёпки). Если нет — форма берётся как у бочки 200 л:
+      20 л ≈ 191 см²/л (×2,15), 5 л ≈ 304 см²/л (×3,4).</p>
     <p><b>2. Обжиг.</b> Сильный ×1,2, средний ×1, слабый ×0,8.</p>
     <p><b>3. Заливка.</b> Каждая следующая отдаёт меньше: 1-я ×1, 2-я ×0,6, 3-я ×0,45, 4-я ×0,35, дальше ×0,25.</p>
     <p><b>4. Крепость.</b> Крепкий дистиллят (≈ 60–65%) быстрее берёт цвет и вкус из дуба, слабый — медленнее.</p>
@@ -267,6 +272,16 @@ function editView(b) {
         ${seg('spirit', Object.entries(SPIRITS).map(([k, s]) => [k, s.name]), x.spirit)}
         <p class="meta" id="spirit-hint">${SPIRITS[x.spirit].hint}</p></div>
       <label>1. Объём бочки, л<input name="volume" type="number" inputmode="decimal" min="0.5" max="1000" step="0.5" value="${x.volume}" required></label>
+      <details class="dims" ${x.dims ? 'open' : ''}><summary>Размеры бочки — площадь дерева точнее</summary><div class="dims-body">
+        <p class="meta">Снаружи, в сантиметрах. Толщину клёпки видно на торце; не знаете — оставьте пустой.</p>
+        <div class="three-col">
+          <label>Высота<input name="dh" type="number" inputmode="decimal" min="5" max="300" step="0.5" value="${x.dims ? x.dims.h : ''}"></label>
+          <label>Ø в середине<input name="dbilge" type="number" inputmode="decimal" min="5" max="200" step="0.5" value="${x.dims ? x.dims.bilge : ''}"></label>
+          <label>Ø дна<input name="dhead" type="number" inputmode="decimal" min="5" max="200" step="0.5" value="${x.dims ? x.dims.head : ''}"></label>
+        </div>
+        <label>Толщина клёпки, см<input name="dstave" type="number" inputmode="decimal" min="0.3" max="6" step="0.1" value="${x.dims && x.dims.stave != null ? x.dims.stave : ''}" placeholder="≈ ${fmtNum(M.staveFor(x.volume))} — по объёму"></label>
+      </div></details>
+      <p class="meta contact" id="contact-info">${contactInfo(x)}</p>
       <div class="fld"><span>2. Обжиг</span>${seg('char', Object.entries(CHARS).map(([k, c]) => [k, c.name]), x.char)}</div>
       <div class="fld"><span>3. Которая по счёту заливка в эту бочку</span>
         ${seg('fill', FILLS.map((_, i) => [i + 1, i + 1 === FILLS.length ? `${i + 1}+` : String(i + 1)]), Math.min(FILLS.length, Math.max(1, Math.round(x.fill) || 1)))}</div>
@@ -277,12 +292,35 @@ function editView(b) {
       <button class="btn primary wide big" type="submit">${b ? 'Сохранить' : 'Залить в бочку'}</button>
     </form>`;
 }
+// Размеры из формы: null — не заданы, false — заданы не все, иначе { h, bilge, head, stave? }
+function formDims(fm) {
+  const n = k => { const s = fm.elements[k].value.trim().replace(',', '.'); return s === '' ? null : Number(s); };
+  const d = { h: n('dh'), bilge: n('dbilge'), head: n('dhead') }, st = n('dstave');
+  const filled = Object.values(d).filter(x => x != null).length;
+  if (!filled) return null;
+  if (filled < 3) return false;
+  if (st != null) d.stave = st;
+  return d;
+}
+// Строка под объёмом: площадь дерева на литр и во сколько раз быстрее бочки 200 л
+function contactInfo(x) {
+  const c = M.contact(x);
+  let s = `Дерево: ${Math.round(c.sv)} см² на литр (у бочки 200 л — ${Math.round(M.REF_SV)}) → в ${fmtNum(c.factor, 2)} раза ${c.factor >= 1 ? 'быстрее' : 'медленнее'}.`;
+  if (c.measured) {
+    s += ` Объём по размерам ≈ ${fmtNum(c.liters, c.liters < 20 ? 1 : 0)} л.`;
+    if (Math.abs(c.liters / x.volume - 1) > 0.25) s += ' Сильно отличается от объёма бочки — проверьте размеры.';
+  }
+  return s;
+}
 function saveBarrel(b) {
   const fm = $('#barrel-form'), v = k => fm.elements[k].value.trim();
   if (!fm.reportValidity()) return;
+  const dims = formDims(fm);
+  if (dims === false) return toast('Заполните высоту и оба диаметра или оставьте размеры пустыми');
+  if (dims && !M.geometry({ ...dims, stave: dims.stave ?? M.staveFor(Number(v('volume'))) })) return toast('Размеры не сходятся: диаметр в середине должен быть не меньше диаметра дна');
   const data = {
     name: v('name') || `Бочка ${S.barrels.length + (b ? 0 : 1)}`,
-    spirit: segVal('spirit'), volume: Number(v('volume')), char: segVal('char'), fill: Number(segVal('fill')),
+    spirit: segVal('spirit'), volume: Number(v('volume')), dims, char: segVal('char'), fill: Number(segVal('fill')),
     abv: Number(v('abv')), start: v('start'), notes: v('notes'),
   };
   if (b) { Object.assign(b, data); save(); return leave(`#/b/${b.id}`); }
@@ -382,6 +420,12 @@ document.addEventListener('submit', e => {
   const r = route();
   if (e.target.id === 'barrel-form') return saveBarrel(r.b);
   if (e.target.id === 'taste-form' && r.b) return saveTaste(r.b);
+});
+document.addEventListener('input', e => {
+  const fm = e.target.form;
+  if (!fm || fm.id !== 'barrel-form') return;
+  const volume = Number(fm.elements.volume.value.replace(',', '.')) || 20, dims = formDims(fm);
+  $('#contact-info').textContent = contactInfo({ volume, dims: dims || null });
 });
 window.addEventListener('popstate', render);
 

@@ -135,3 +135,32 @@ test('мусор во входных данных не даёт NaN', () => {
   for (const k of ['rate', 'te', 'p', 'color', 'liters']) assert.ok(Number.isFinite(f[k]), k);
   assert.ok(M.verdict(b, '2026-06-01').title);
 });
+
+test('площадь дерева: бочка 200 л ≈ 89 см²/л, геометрия типичной бочки даёт ≈ 200 л', () => {
+  const g = M.geometry(M.REF_DIMS);
+  near(g.liters, 200, 5, 'объём типичной бочки 88 × 65 × 53 см');
+  near(M.REF_SV, 89, 1, 'см² на литр у 200 л');
+  // цилиндр без выпуклости: S/V = 2/r + 2/L (в см⁻¹), ×1000 — на литр
+  const c = M.geometry({ h: 42, bilge: 24, head: 24, stave: 2 }); // внутри L = 36, r = 10
+  near(c.sv, (2 / 10 + 2 / 36) * 1000, 0.5, 'цилиндр');
+  near(c.liters, Math.PI * 100 * 36 / 1000, 0.01, 'объём цилиндра');
+  assert.equal(M.geometry({ h: 40, bilge: 20, head: 30, stave: 2 }), null, 'дно шире середины');
+});
+
+test('площадь дерева без размеров: форма как у 200 л, ×(200/V)^(1/3)', () => {
+  for (const v of [5, 20, 50, 200]) near(M.contact(base({ volume: v })).factor, Math.cbrt(200 / v), 1e-9, `${v} л`);
+  near(M.contact(base({ volume: 20 })).sv, 191, 1, '20 л');
+});
+
+test('площадь дерева по размерам: вытянутая бочка — больше дерева на литр, пузатая — меньше', () => {
+  const by = dims => M.contact(base({ volume: 20, dims }));
+  const m = by({ h: 42, bilge: 33, head: 27 });
+  assert.equal(m.measured, true);
+  near(m.liters, 20, 3, 'размеры примерно на 20 л');
+  near(M.rate(base({ volume: 20, dims: { h: 42, bilge: 33, head: 27 } })) / M.rate(base({ volume: 20 })), m.factor / Math.cbrt(10), 1e-9, 'rate из площади');
+  // толще клёпка — меньше объём внутри при тех же наружных размерах
+  assert.ok(by({ h: 42, bilge: 33, head: 27, stave: 3 }).liters < by({ h: 42, bilge: 33, head: 27, stave: 1.5 }).liters);
+  // неполные размеры — считается по объёму
+  assert.equal(by({ h: 42, bilge: 33 }).measured, false);
+  assert.equal(by({ h: 10, bilge: 5, head: 30 }).measured, false, 'негодные размеры');
+});

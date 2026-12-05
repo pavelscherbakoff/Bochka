@@ -51,14 +51,45 @@
   const days = (a, b) => Math.round((toUTC(b) - toUTC(a)) / DAY);
   const addDays = (s, n) => fromUTC(toUTC(s) + Math.round(n) * DAY);
 
+  // ---------- Площадь дерева ----------
+  // Скорость выдержки пропорциональна площади соприкосновения дистиллята с дубом на литр (S/V, см²/л).
+  // Бочка — клёпки (боковина с выпуклостью) и два дна. Размеры — наружные, в см; внутри — минус толщина клёпки.
+  // Профиль боковины — парабола от диаметра дна к диаметру в середине (как в формуле объёма бочки).
+  const REF_DIMS = { h: 88, bilge: 65, head: 53, stave: 2.7 }; // типичная бочка 200 л
+  /** Толщина клёпки по объёму, см: ≈1,6 у 5 л, 2 у 20 л, 2,6 у 200 л */
+  const staveFor = v => clamp(1.2 + 0.27 * Math.log(clamp(num(v, 20), 0.5, 1000)), 1, 3);
+  /** Внутренняя геометрия по наружным размерам: объём (л), площадь дерева (см²), S/V (см²/л); null — размеры не годятся */
+  function geometry({ h, bilge, head, stave }) {
+    const L = h - 2 * (stave + 1);          // дно стоит в уторе, отступив от торца примерно на толщину клёпки + 1 см
+    const D = bilge - 2 * stave, d = head - 2 * stave;
+    if (!(L > 0 && D > 0 && d > 0 && D >= d)) return null;
+    const liters = Math.PI * L / 12 * (2 * D * D + d * d) / 1000;
+    const rMean = d / 2 + (2 / 3) * (D - d) / 2;                  // средний радиус параболического профиля
+    const area = 2 * Math.PI * rMean * L + 2 * Math.PI * (d / 2) ** 2; // боковина + два дна
+    return { L, D, d, liters, area, sv: area / liters };
+  }
+  const REF_GEO = geometry(REF_DIMS);
+  const REF_SV = REF_GEO.sv * Math.cbrt(REF_GEO.liters / REF.volume); // та же форма ровно на 200 л (≈ 88 см²/л)
+  const dimsOk = m => m && typeof m === 'object' && ['h', 'bilge', 'head'].every(k => Number.isFinite(m[k]) && m[k] > 0);
+  /** Площадь дерева на литр у бочки и во сколько раз она больше, чем у бочки 200 л.
+   *  Есть размеры (b.dims) — по ним; нет — по объёму, считая форму как у бочки 200 л (S/V ∝ V^(−1/3)). */
+  function contact(b) {
+    const v = clamp(num(b.volume, 20), 0.5, 1000);
+    if (dimsOk(b.dims)) {
+      const g = geometry({ h: b.dims.h, bilge: b.dims.bilge, head: b.dims.head, stave: clamp(num(b.dims.stave, staveFor(v)), 0.3, 6) });
+      if (g) return { sv: g.sv, area: g.area, liters: g.liters, factor: clamp(g.sv / REF_SV, 0.3, 10), measured: true };
+    }
+    const sv = REF_SV * Math.cbrt(REF.volume / v);
+    return { sv, area: sv * v, liters: v, factor: sv / REF_SV, measured: false };
+  }
+
   // ---------- Поправки ----------
-  const fVolume = v => Math.cbrt(REF.volume / clamp(num(v, 20), 0.5, 1000)); // площадь дерева на литр ∝ V^(-1/3)
   const fAbv = a => clamp(1 + 0.02 * (num(a, REF.abv) - REF.abv), 0.6, 1.2);
   const fFill = n => FILLS[clamp(Math.round(num(n, 1)), 1, FILLS.length) - 1];
   const fChar = c => (CHARS[c] || CHARS.medium).f;
   // Поля temp, swings, target из версии 1 больше не читаются (остаются в данных)
   function factors(b) {
-    return { volume: fVolume(b.volume), char: fChar(b.char), fill: fFill(b.fill), abv: fAbv(b.abv) };
+    return { volume: contact(b).factor, char: fChar(b.char), fill: fFill(b.fill), abv: fAbv(b.abv) };
   }
   /** Сколько эталонных дней даёт один реальный день (без уточнения по цвету) */
   const rate = b => Object.values(factors(b)).reduce((a, x) => a * x, 1);
@@ -95,7 +126,7 @@
     const p = te / T;
     const dateAt = frac => addDays(b.start, frac * T * MONTH / r);
     const years = age / 365;
-    const lossYear = clamp(LOSS * fVolume(b.volume), 0, 0.5);
+    const lossYear = clamp(LOSS * contact(b).factor, 0, 0.5);
     return {
       age, rate: r, k: cal.k, calibrated: cal.n, te, target: T, p, phase: phaseOf(p, sp),
       color: colorAt(te),
@@ -160,7 +191,7 @@
     return toUTC(d) < toUTC(today) ? today : d;
   }
 
-  const api = { REF, MONTH, SPIRITS, FILLS, CHARS, COLORS, CMAX, K1, RECENT_TASTE_DAYS,
+  const api = { REF, REF_DIMS, REF_SV, MONTH, staveFor, geometry, contact, SPIRITS, FILLS, CHARS, COLORS, CMAX, K1, RECENT_TASTE_DAYS,
     isoOk, days, addDays, factors, rate, colorAt, teForColor, calibration, target, phaseOf,
     forecast, tasteVerdict, verdict, nextTaste, VERDICTS };
   if (typeof module === 'object' && module.exports) module.exports = api;

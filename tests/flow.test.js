@@ -167,3 +167,51 @@ test('системная кнопка «назад»: дегустация → �
   assert.equal(await p.textContent('#title'), 'Бочка');
   assert.deepEqual(p.errs, []);
 });
+
+test('размеры бочки: площадь дерева считается сразу, сохраняется и видна на странице бочки', async () => {
+  const p = await open();
+  await p.click('#new');
+  assert.match(await p.textContent('#contact-info'), /191 см² на литр.*89.*2,15 раза быстрее/);
+  await p.fill('[name=volume]', '5');
+  assert.match(await p.textContent('#contact-info'), /304 см² на литр.*3,42/);
+  await p.fill('[name=volume]', '20');
+  await p.click('details.dims summary');
+  await p.fill('[name=dh]', '42');
+  await p.fill('[name=dbilge]', '33');
+  assert.match(await p.textContent('#contact-info'), /191 см²/, 'пока не все размеры — по объёму');
+  await p.fill('[name=dhead]', '27');
+  const info = await p.textContent('#contact-info');
+  assert.match(info, /Объём по размерам ≈ \d+ л/);
+  assert.doesNotMatch(info, /проверьте/);
+  await p.click('#barrel-form [type=submit]');
+  await p.waitForSelector('.verdict');
+  const b = (await state(p)).barrels[0];
+  assert.deepEqual(b.dims, { h: 42, bilge: 33, head: 27 });
+  assert.match(await p.textContent('.card:has(#edit)'), /по размерам 42 × 33 × 27 см/);
+  // изменить: размеры на месте, неполные — не сохранить
+  await p.click('#edit');
+  assert.ok(await p.isVisible('[name=dh]'), 'блок размеров открыт');
+  await p.fill('[name=dhead]', '');
+  await p.click('#barrel-form [type=submit]');
+  assert.match(await p.textContent('#toast'), /высоту и оба диаметра/);
+  await p.fill('[name=dh]', '');
+  await p.fill('[name=dbilge]', '');
+  await p.click('#barrel-form [type=submit]');
+  await p.waitForSelector('.verdict');
+  assert.equal((await state(p)).barrels[0].dims, null);
+  assert.deepEqual(p.errs, []);
+});
+
+test('размеры, которые не сходятся с объёмом, — предупреждение', async () => {
+  const p = await open();
+  await p.click('#new');
+  await p.click('details.dims summary');
+  await p.fill('[name=dh]', '88');
+  await p.fill('[name=dbilge]', '65');
+  await p.fill('[name=dhead]', '53');
+  assert.match(await p.textContent('#contact-info'), /проверьте размеры/);
+  await p.fill('[name=dhead]', '70');
+  await p.click('#barrel-form [type=submit]');
+  assert.match(await p.textContent('#toast'), /не сходятся/);
+  assert.deepEqual(p.errs, []);
+});
