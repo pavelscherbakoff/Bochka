@@ -275,7 +275,7 @@ function homeView() {
       дегустациям (цвет на глаз и вкус) уточнит прогноз и скажет: рано, готово или пора снимать.</p></section>`}
     <button class="btn primary wide big" id="new">+ Новая бочка</button>
     ${done.length ? `<section class="card"><h2>Разлитые</h2><div class="done-list">${done.map(card).join('')}</div></section>` : ''}
-    <button class="btn wide" id="backups">Резервные копии</button>
+    <button class="btn wide" id="backups">Резервные копии</button>`;
 }
 
 function barrelView(b) {
