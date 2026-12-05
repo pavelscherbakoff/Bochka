@@ -51,14 +51,13 @@ async function back(p) {
   await p.click('#back');
   await p.waitForFunction(w => location.hash + '|' + document.body.dataset.view !== w, was);
 }
-// Заполнить форму новой бочки. opts: name, spirit, volume, abv, fill, char, temp, start, swings, target
+// Заполнить форму новой бочки. opts: name, spirit, volume, char, fill, abv, start
 async function newBarrel(p, o = {}) {
   await p.click('#new');
   if (o.name != null) await p.fill('[name=name]', o.name);
   if (o.spirit) await p.click(`.seg[data-name=spirit] [data-v=${o.spirit}]`);
-  for (const k of ['volume', 'abv', 'temp', 'start']) if (o[k] != null) await p.fill(`[name=${k}]`, String(o[k]));
-  for (const k of ['fill', 'char', 'target']) if (o[k] != null) await p.click(`.seg[data-name=${k}] [data-v="${o[k]}"]`);
-  if (o.swings) await p.check('[name=swings]');
+  for (const k of ['volume', 'abv', 'start']) if (o[k] != null) await p.fill(`[name=${k}]`, String(o[k]));
+  for (const k of ['fill', 'char']) if (o[k] != null) await p.click(`.seg[data-name=${k}] [data-v="${o[k]}"]`);
   await p.click('#barrel-form [type=submit]');
   await p.waitForSelector('.verdict');
 }

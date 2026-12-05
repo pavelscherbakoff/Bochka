@@ -2,19 +2,17 @@
 // (window.Model), и в Node (require), поэтому расчёты проверяются быстрыми тестами без браузера.
 //
 // Идея: всё сводится к «эквивалентной выдержке» — сколько месяцев понадобилось бы для того же результата
-// в эталонной бочке: 200 л, новая (первая заливка), средний обжиг, 20 °C, крепость заливки 62 %.
-// Каждый день в реальной бочке даёт rate эталонных дней (поправки на объём, температуру, крепость,
-// номер заливки и обжиг). Готовность = набранная эквивалентная выдержка / цель.
+// в эталонной бочке: 200 л, новая (первая заливка), средний обжиг, крепость заливки 62 %.
+// Прогноз строится по четырём параметрам бочки: объём, обжиг, которая по счёту заливка, крепость заливки.
+// Каждый день в реальной бочке даёт rate эталонных дней. Готовность = эквивалентная выдержка / срок напитка
+// (SPIRITS[...].target задан в приложении, не выбирается).
 // Цвет на глаз уточняет скорость конкретной бочки (модель Пелега), вкус — решает окончательно.
 // Все коэффициенты приблизительные (источники в README), это прогноз, а не измерение.
 (function (root) {
   'use strict';
   const DAY = 86400000;
   const MONTH = 30.44;                 // дней в среднем месяце
-  const REF = { volume: 200, temp: 20, abv: 62 };
-  const EA = 30000;                    // энергия активации экстракции, Дж/моль (по данным 13–42 кДж/моль)
-  const R = 8.314;
-  const SWINGS = 1.15;                 // сильные перепады температуры «прокачивают» спирт через древесину
+  const REF = { volume: 200, abv: 62 };
   // Цвет на глаз: шкала 0–6. Прогноз цвета — модель Пелега c(t) = CMAX·t / (K1 + t), t — эквивалентные месяцы.
   const CMAX = 7.5, K1 = 18;
   const COLORS = [
@@ -26,7 +24,7 @@
     { name: 'Медный', hex: '#954f19' },
     { name: 'Тёмно-коричневый', hex: '#62300f' },
   ];
-  // Доли цели: start — начинать пробовать, ready — окно готовности, over — дальше риск переэкстракта
+  // target — срок готовности в эталонной бочке 200 л, месяцев. Доли срока: start — начинать пробовать, ready — окно готовности, over — дальше риск переэкстракта
   const SPIRITS = {
     samogon: { name: 'Самогон', hint: 'Сахарный, фруктовый, ягодный: лёгкое тело, «дерево» перебивает его быстрее',
       target: 12, start: 0.5, ready: [0.8, 1.15], over: 1.35 },
@@ -55,13 +53,12 @@
 
   // ---------- Поправки ----------
   const fVolume = v => Math.cbrt(REF.volume / clamp(num(v, 20), 0.5, 1000)); // площадь дерева на литр ∝ V^(-1/3)
-  const fTemp = t => Math.exp(EA / R * (1 / (REF.temp + 273.15) - 1 / (clamp(num(t, 20), -10, 45) + 273.15)));
   const fAbv = a => clamp(1 + 0.02 * (num(a, REF.abv) - REF.abv), 0.6, 1.2);
   const fFill = n => FILLS[clamp(Math.round(num(n, 1)), 1, FILLS.length) - 1];
   const fChar = c => (CHARS[c] || CHARS.medium).f;
+  // Поля temp, swings, target из версии 1 больше не читаются (остаются в данных)
   function factors(b) {
-    return { volume: fVolume(b.volume), temp: fTemp(b.temp), abv: fAbv(b.abv), fill: fFill(b.fill),
-      char: fChar(b.char), swings: b.swings ? SWINGS : 1 };
+    return { volume: fVolume(b.volume), char: fChar(b.char), fill: fFill(b.fill), abv: fAbv(b.abv) };
   }
   /** Сколько эталонных дней даёт один реальный день (без уточнения по цвету) */
   const rate = b => Object.values(factors(b)).reduce((a, x) => a * x, 1);
@@ -85,7 +82,7 @@
 
   // ---------- Прогноз ----------
   const spirit = b => SPIRITS[b.spirit] || SPIRITS.samogon;
-  const target = b => clamp(num(b.target, spirit(b).target), 1, 240);
+  const target = b => spirit(b).target;
   function phaseOf(p, sp) {
     return p < sp.start ? 'early' : p < sp.ready[0] ? 'soon' : p <= sp.ready[1] ? 'ready' : p <= sp.over ? 'late' : 'over';
   }
@@ -98,7 +95,7 @@
     const p = te / T;
     const dateAt = frac => addDays(b.start, frac * T * MONTH / r);
     const years = age / 365;
-    const lossYear = clamp(LOSS * fVolume(b.volume) * fTemp(b.temp), 0, 0.5);
+    const lossYear = clamp(LOSS * fVolume(b.volume), 0, 0.5);
     return {
       age, rate: r, k: cal.k, calibrated: cal.n, te, target: T, p, phase: phaseOf(p, sp),
       color: colorAt(te),

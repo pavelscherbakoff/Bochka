@@ -21,34 +21,35 @@ test('пустой телефон: подсказка и кнопка новой
 
 test('новая бочка самогона: параметры сохранены, прогноз и даты как в модели', async () => {
   const p = await open();
-  await newBarrel(p, { name: 'Яблочный', volume: 20, abv: 60, temp: 22, start: '2026-08-01', char: 'strong', fill: 2 });
+  await newBarrel(p, { name: 'Яблочный', volume: 20, abv: 60, start: '2026-08-01', char: 'strong', fill: 2 });
   const b = (await stored(p)).barrels[0];
-  assert.deepEqual([b.name, b.spirit, b.volume, b.abv, b.temp, b.start, b.char, b.fill, b.target, b.swings, b.done],
-    ['Яблочный', 'samogon', 20, 60, 22, '2026-08-01', 'strong', 2, 12, false, null]);
+  assert.deepEqual([b.name, b.spirit, b.volume, b.abv, b.start, b.char, b.fill, b.done],
+    ['Яблочный', 'samogon', 20, 60, '2026-08-01', 'strong', 2, null]);
   assert.equal(await p.textContent('#title'), 'Яблочный');
   const f = M.forecast(b, '2026-12-05'), v = M.verdict(b, '2026-12-05');
   assert.equal(await p.textContent('.verdict .vt'), v.title);
   assert.match(await p.textContent('.dates'), new RegExp(new Date(f.dates.best + 'T00:00:00Z').getUTCFullYear()));
-  assert.match(await p.textContent('.card .kv'), new RegExp(`${Math.round(f.p * 100)}% цели`));
+  assert.match(await p.textContent('.card .kv'), new RegExp(`готовность ${Math.round(f.p * 100)}%`));
   await back(p);
   assert.equal(await p.locator('.barrel').count(), 1);
   assert.match(await p.textContent('.barrel'), /Яблочный.*Самогон · 20 л · 4 мес/s);
   assert.deepEqual(p.errs, []);
 });
 
-test('виски: цель по умолчанию 3 года, при выборе самогона — 1 год', async () => {
+test('форма бочки: четыре параметра по порядку — объём, обжиг, заливка, крепость; цели и температуры нет', async () => {
   const p = await open();
   await p.click('#new');
+  const labels = await p.locator('#barrel-form label, #barrel-form .fld > span').allTextContents();
+  const order = ['1. Объём', '2. Обжиг', '3. Которая', '4. Крепость'].map(x => labels.findIndex(l => l.startsWith(x)));
+  assert.ok(order.every((x, k) => x >= 0 && (k === 0 || x > order[k - 1])), JSON.stringify(labels));
+  assert.equal(await p.locator('[name=temp], [name=swings], .seg[data-name=target]').count(), 0);
   await p.click('.seg[data-name=spirit] [data-v=whisky]');
-  assert.equal(await p.getAttribute('.seg[data-name=target] .on', 'data-v'), '36');
   assert.match(await p.textContent('#spirit-hint'), /Зерновой/);
-  await p.click('.seg[data-name=spirit] [data-v=samogon]');
-  assert.equal(await p.getAttribute('.seg[data-name=target] .on', 'data-v'), '12');
-  await p.click('.seg[data-name=spirit] [data-v=whisky]');
   await p.click('#barrel-form [type=submit]');
   await p.waitForSelector('.verdict');
   const b = (await state(p)).barrels[0];
-  assert.deepEqual([b.spirit, b.target, b.name], ['whisky', 36, 'Бочка 1']);
+  assert.deepEqual([b.spirit, b.name, 'target' in b, 'temp' in b], ['whisky', 'Бочка 1', false, false]);
+  assert.match(await p.textContent('.card:has(.dates)'), /Виски: в эталонной бочке готов за 3 года/);
   assert.deepEqual(p.errs, []);
 });
 
@@ -130,13 +131,13 @@ test('изменить параметры, разлить, вернуть, уд�
 
 test('после перезагрузки всё на месте, адрес бочки открывается напрямую', async () => {
   const p = await open();
-  await newBarrel(p, { name: 'Дубовая', spirit: 'whisky', swings: true });
+  await newBarrel(p, { name: 'Дубовая', spirit: 'whisky', fill: 3 });
   const url = p.url();
   await p.reload();
   await p.waitForSelector('.verdict');
   assert.equal(p.url(), url);
   assert.equal(await p.textContent('#title'), 'Дубовая');
-  assert.equal((await state(p)).barrels[0].swings, true);
+  assert.equal((await state(p)).barrels[0].fill, 3);
   await p.goto(url.replace(/#.*/, '#/b/нет-такой'));
   assert.ok(await p.isVisible('#new'), 'неизвестная бочка — список');
   assert.deepEqual(p.errs, []);

@@ -35,6 +35,22 @@ for (const f of fixtures) {
   });
 }
 
+test('данные версии 1: температура и выбранная цель сохранены, но прогноз — по четырём параметрам', async () => {
+  const data = JSON.parse(fs.readFileSync(path.join(FIX, 'data-1.json'), 'utf8'));
+  const w = data.barrels.find(b => b.spirit === 'whisky');
+  assert.equal(w.target, 24, 'в файле выбрана цель 2 года');
+  const p = await open({ data });
+  await p.click(`[data-open="${w.id}"]`);
+  await p.waitForSelector('.verdict');
+  assert.match(await p.textContent('.card:has(.dates)'), /готов за 3 года/);
+  p.once('dialog', d => d.accept());
+  await p.click('#done'); // сохранение
+  await p.waitForSelector('.verdict.done');
+  const n = (await stored(p)).barrels.find(b => b.id === w.id);
+  assert.deepEqual([n.target, n.swings, n.temp], [w.target, w.swings, w.temp], 'старые поля не удалены');
+  assert.deepEqual(p.errs, []);
+});
+
 test('неизвестные поля не теряются', async () => {
   const data = JSON.parse(fs.readFileSync(path.join(FIX, 'data-1.json'), 'utf8'));
   data.futureField = { x: 1 };

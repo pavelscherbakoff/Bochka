@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const M = require('../model.js');
 
-const base = o => ({ spirit: 'samogon', volume: 20, fill: 1, char: 'medium', abv: 62, temp: 20, swings: false,
+const base = o => ({ spirit: 'samogon', volume: 20, fill: 1, char: 'medium', abv: 62,
   start: '2026-01-01', tastings: [], ...o });
 const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg}: ${a} ≈ ${b}`);
 
@@ -21,10 +21,14 @@ test('объём: таблица «12 мес в 200 л» = 58–62 дня в 1 �
   }
 });
 
-test('температура: +10 °C ≈ ×1,5, −10 °C ≈ ×0,65, перепады +15%', () => {
-  near(M.factors(base({ temp: 30 })).temp, 1.5, 0.05, '30 °C');
-  near(M.factors(base({ temp: 10 })).temp, 0.65, 0.05, '10 °C');
-  near(M.rate(base({ swings: true })) / M.rate(base()), 1.15, 1e-9, 'перепады');
+test('прогноз только по четырём параметрам: объём, обжиг, заливка, крепость', () => {
+  assert.deepEqual(Object.keys(M.factors(base())), ['volume', 'char', 'fill', 'abv']);
+  // поля версии 1 (температура, перепады, выбранная цель) остаются в данных, но не влияют на расчёт
+  const old = base({ temp: 30, swings: true, target: 60 });
+  assert.equal(M.rate(old), M.rate(base()));
+  assert.deepEqual(M.forecast(old, '2026-05-01'), M.forecast(base(), '2026-05-01'));
+  assert.equal(M.target(base()), 12);
+  assert.equal(M.target(base({ spirit: 'whisky', target: 6 })), 36);
 });
 
 test('заливка, обжиг, крепость', () => {
