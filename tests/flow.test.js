@@ -230,7 +230,7 @@ test('дуб: по умолчанию кавказский, американск
   const am = (await state(p)).barrels[0];
   await back(p);
   await newBarrel(p, { name: 'Кавказ', start: am.start });
-  assert.match(await p.textContent('.card:has(#edit)'), /Дуб\s*Кавказский · ×1,7/);
+  assert.match(await p.textContent('.card:has(#edit)'), /Дуб\s*Кавказский · ×2,4/);
   const st = await state(p);
   const best = b => M.forecast(b, '2026-12-05').dates.best;
   assert.ok(best(st.barrels[0]) < best(st.barrels.find(b => b.name === 'Американка')), 'кавказский быстрее');

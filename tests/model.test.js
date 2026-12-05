@@ -32,13 +32,23 @@ test('прогноз только по пяти параметрам: объём
   assert.equal(M.target(base({ spirit: 'whisky', target: 6 })), 36);
 });
 
-test('дуб: кавказский ×1,7, французский ×1,3, американский ×1; без поля — кавказский', () => {
-  assert.deepEqual(['caucasian', 'french', 'american'].map(oak => M.factors(base({ oak })).oak), [1.7, 1.3, 1]);
-  assert.equal(M.factors(base({ oak: undefined })).oak, 1.7, 'бочки прежних выпусков');
-  assert.equal(M.factors(base({ oak: 'бук' })).oak, 1.7);
-  // 20 л, кавказский дуб: самогон ≈ 3,3 мес, виски ≈ 10 мес
-  near(M.days('2026-01-01', M.forecast(base({ oak: 'caucasian' }), '2026-01-01').dates.best) / M.MONTH, 3.3, 0.2, 'самогон');
-  near(M.days('2026-01-01', M.forecast(base({ oak: 'caucasian', spirit: 'whisky' }), '2026-01-01').dates.best) / M.MONTH, 9.8, 0.3, 'виски');
+test('дуб: кавказский ×2,4, французский ×1,3, американский ×1; без поля — кавказский', () => {
+  assert.deepEqual(['caucasian', 'french', 'american'].map(oak => M.factors(base({ oak })).oak), [2.4, 1.3, 1]);
+  assert.equal(M.factors(base({ oak: undefined })).oak, 2.4, 'бочки прежних выпусков');
+  assert.equal(M.factors(base({ oak: 'бук' })).oak, 2.4);
+  // 20 л, кавказский дуб: самогон ≈ 2,3 мес, виски ≈ 7 мес
+  near(M.days('2026-01-01', M.forecast(base({ oak: 'caucasian' }), '2026-01-01').dates.best) / M.MONTH, 2.3, 0.2, 'самогон');
+  near(M.days('2026-01-01', M.forecast(base({ oak: 'caucasian', spirit: 'whisky' }), '2026-01-01').dates.best) / M.MONTH, 7.0, 0.3, 'виски');
+});
+
+test('реальная бочка владельца: виски, кавказский дуб, первая заливка 12.11.2025 — готов 25.06.2026', () => {
+  // Без поправки на дуб у этой бочки «1 день ≈ 2 эталонных» (снимок экрана выпуска 3): 20 л, крепость ≈ 58%
+  const b = base({ spirit: 'whisky', oak: 'caucasian', abv: 58, start: '2025-11-12' });
+  near(M.rate(b) / M.factors(b).oak, 2, 0.05, 'скорость без дуба');
+  const f = M.forecast(b, '2026-06-25');
+  near(M.days('2026-06-25', f.dates.best), 0, 10, 'лучше всего — около 25 июня 2026');
+  assert.equal(f.phase, 'ready', 'в день снятия — окно готовности');
+  assert.equal(M.forecast(b, '2026-03-01').phase !== 'ready', true, 'в марте ещё не готов');
 });
 
 test('заливка, обжиг, крепость', () => {
