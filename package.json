@@ -1,0 +1,8 @@
+{
+  "name": "bochka",
+  "private": true,
+  "description": "Бочка — готов ли выдержанный дистиллят (PWA без сборки)",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\""
+  }
+}

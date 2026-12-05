@@ -1,0 +1,133 @@
+// Модель выдержки: поправки, прогноз, уточнение по цвету, вывод по вкусу (Node, без браузера).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const M = require('../model.js');
+
+const base = o => ({ spirit: 'samogon', volume: 20, fill: 1, char: 'medium', abv: 62, temp: 20, swings: false,
+  start: '2026-01-01', tastings: [], ...o });
+const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg}: ${a} ≈ ${b}`);
+
+test('эталонная бочка: rate = 1, 12 месяцев — цель самогона', () => {
+  const b = base({ volume: 200 });
+  near(M.rate(b), 1, 1e-9, 'rate');
+  const f = M.forecast(b, M.addDays('2026-01-01', 365));
+  near(f.p, 1, 0.01, 'готовность через год');
+});
+
+test('объём: таблица «12 мес в 200 л» = 58–62 дня в 1 л, ≈105 в 5 л, ≈134 в 10 л', () => {
+  for (const [v, d] of [[1, 62], [5, 107], [10, 135], [20, 170]]) {
+    const f = M.forecast(base({ volume: v }), '2026-01-01');
+    near(M.days('2026-01-01', f.dates.best), d, 2, `${v} л`);
+  }
+});
+
+test('температура: +10 °C ≈ ×1,5, −10 °C ≈ ×0,65, перепады +15%', () => {
+  near(M.factors(base({ temp: 30 })).temp, 1.5, 0.05, '30 °C');
+  near(M.factors(base({ temp: 10 })).temp, 0.65, 0.05, '10 °C');
+  near(M.rate(base({ swings: true })) / M.rate(base()), 1.15, 1e-9, 'перепады');
+});
+
+test('заливка, обжиг, крепость', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 9].map(n => M.factors(base({ fill: n })).fill), [1, 0.6, 0.45, 0.35, 0.25, 0.25]);
+  assert.equal(M.factors(base({ char: 'strong' })).char, 1.2);
+  assert.equal(M.factors(base({ char: '???' })).char, 1);
+  assert.ok(M.factors(base({ abv: 50 })).abv < 1 && M.factors(base({ abv: 70 })).abv > 1);
+});
+
+test('фазы идут по порядку дат, виски выдерживается дольше самогона', () => {
+  for (const spirit of ['samogon', 'whisky']) {
+    const d = M.forecast(base({ spirit }), '2026-01-01').dates;
+    assert.ok(d.start < d.ready && d.ready < d.best && d.best < d.readyEnd && d.readyEnd < d.over, spirit);
+  }
+  const s = M.forecast(base(), '2026-01-01').dates.best, w = M.forecast(base({ spirit: 'whisky' }), '2026-01-01').dates.best;
+  assert.ok(w > s);
+  // 20 л: самогон ≈ 5,5 мес, виски ≈ 17 мес
+  near(M.days('2026-01-01', s) / M.MONTH, 5.6, 0.3, 'самогон 20 л');
+  near(M.days('2026-01-01', w) / M.MONTH, 16.8, 0.5, 'виски 20 л');
+});
+
+test('прогноз по дням: рано → скоро → готово → поздно → переэкстракт', () => {
+  const b = base(), d = M.forecast(b, '2026-01-01').dates;
+  const at = day => M.verdict(b, day).key;
+  assert.equal(at('2026-01-10'), 'early');
+  assert.equal(at(M.addDays(d.start, 1)), 'soon');
+  assert.equal(at(d.best), 'ready');
+  assert.equal(at(M.addDays(d.readyEnd, 3)), 'late');
+  assert.equal(at(M.addDays(d.over, 3)), 'over');
+  assert.equal(M.verdict(b, d.best).source, 'model');
+});
+
+test('цвет: модель Пелега растёт всё медленнее, обратная функция сходится', () => {
+  const c = [0, 3, 6, 12, 24, 48].map(M.colorAt);
+  for (let i = 1; i < c.length; i++) assert.ok(c[i] > c[i - 1]);
+  assert.ok((c[2] - c[1]) / 3 > (c[5] - c[4]) / 24, 'прирост за месяц падает');
+  near(M.teForColor(M.colorAt(10)), 10, 1e-9, 'обратная');
+});
+
+test('уточнение по цвету: темнее расчёта — быстрее, светлее — медленнее, без цвета — ×1', () => {
+  const b = base();
+  assert.equal(M.calibration(b).k, 1);
+  const r = M.rate(b), day = '2026-03-02', te = M.days(b.start, day) / M.MONTH * r;
+  const expected = M.colorAt(te);
+  const dark = M.calibration(base({ tastings: [{ date: day, color: Math.min(6, Math.round(expected) + 2) }] }));
+  const light = M.calibration(base({ tastings: [{ date: day, color: Math.max(1, Math.round(expected) - 1) }] }));
+  assert.ok(dark.k > 1 && light.k < 1, `${dark.k} ${light.k}`);
+  // больше совпадающих наблюдений — поправка ближе к полной
+  const one = M.calibration(base({ tastings: [{ date: day, color: 5 }] })).k;
+  const three = M.calibration(base({ tastings: [{ date: day, color: 5 }, { date: day, color: 5 }, { date: day, color: 5 }] })).k;
+  assert.ok(three > one);
+  // пределы
+  assert.ok(M.calibration(base({ tastings: [{ date: '2026-01-05', color: 6 }] })).k <= 3);
+  // цвет в первые дни и «бесцветный» не учитываются
+  assert.equal(M.calibration(base({ tastings: [{ date: '2026-01-02', color: 4 }, { date: day, color: 0 }] })).k, 1);
+  // ускорение сдвигает даты раньше
+  const f0 = M.forecast(b, day), f1 = M.forecast(base({ tastings: [{ date: day, color: 6 }] }), day);
+  assert.ok(f1.dates.best < f0.dates.best);
+});
+
+test('вкус: горечь — переэкстракт, нравится и мягко — готово, резко — рано, хуже прошлого — пик', () => {
+  const v = (...ts) => M.tasteVerdict(base({ tastings: ts.map((t, i) => ({ date: M.addDays('2026-03-01', i * 14), ...t })) }));
+  assert.equal(v({ bitter: 4, like: 5 }), 'over');
+  assert.equal(v({ like: 4, harsh: 2, bitter: 1, wood: 3 }), 'ready');
+  assert.equal(v({ harsh: 5, wood: 1 }), 'early');
+  assert.equal(v({ wood: 1 }), 'early');
+  assert.equal(v({ like: 3, harsh: 3, wood: 3 }), null);
+  assert.equal(v({ like: 5, wood: 3, bitter: 1 }, { like: 3, wood: 4, bitter: 2 }), 'peak');
+  assert.equal(v({ like: 3, wood: 2 }, { like: 4, wood: 3, bitter: 0, harsh: 1 }), 'ready');
+  assert.equal(v(), null);
+});
+
+test('свежая дегустация важнее расчёта, старая — нет', () => {
+  const b = base({ tastings: [{ date: '2026-01-20', harsh: 5, wood: 0 }] });
+  assert.deepEqual([M.verdict(b, '2026-01-25').key, M.verdict(b, '2026-01-25').source], ['early', 'taste']);
+  const late = M.forecast(b, '2026-01-01').dates.best;
+  assert.equal(M.verdict(b, late).source, 'model', 'дегустации больше месяца');
+  const r = base({ tastings: [{ date: '2026-02-01', like: 5, harsh: 1, bitter: 0 }] });
+  assert.equal(M.verdict(r, '2026-02-03').key, 'ready', 'по вкусу готово, хотя по расчёту рано');
+});
+
+test('разлитая бочка: расчёт останавливается на дате разлива', () => {
+  const b = base({ done: '2026-04-01' });
+  assert.equal(M.verdict(b, '2027-01-01').key, 'done');
+  assert.equal(M.forecast(b, '2027-01-01').age, M.days('2026-01-01', '2026-04-01'));
+  assert.equal(M.nextTaste(b, '2027-01-01'), null);
+});
+
+test('следующая проба: до окна — дата начала проб; в окне — через 1–4 недели; поздно — через неделю', () => {
+  const b = base(), d = M.forecast(b, '2026-01-01').dates;
+  assert.equal(M.nextTaste(b, '2026-01-10'), d.start);
+  const inWin = M.nextTaste(b, d.best);
+  const gap = M.days(d.best, inWin);
+  assert.ok(gap >= 7 && gap <= 30, String(gap));
+  assert.equal(M.days(M.addDays(d.over, 5), M.nextTaste(b, M.addDays(d.over, 5))), 7);
+  // считается от последней дегустации в окне
+  const t = base({ tastings: [{ date: d.ready, color: 3 }] });
+  assert.ok(M.nextTaste(t, d.ready) > d.ready);
+});
+
+test('мусор во входных данных не даёт NaN', () => {
+  const b = { spirit: 'x', volume: 'abc', fill: null, char: 1, abv: undefined, temp: 'жарко', start: '2026-01-01', tastings: [null, { date: 'вчера', color: 9 }] };
+  const f = M.forecast(b, '2026-06-01');
+  for (const k of ['rate', 'te', 'p', 'color', 'liters']) assert.ok(Number.isFinite(f[k]), k);
+  assert.ok(M.verdict(b, '2026-06-01').title);
+});

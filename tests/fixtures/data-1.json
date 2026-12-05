@@ -1,0 +1,94 @@
+{
+  "dataVersion": 1,
+  "barrels": [
+    {
+      "id": "mxaavp00tt65a",
+      "name": "Сахарный",
+      "spirit": "samogon",
+      "volume": 10,
+      "abv": 62,
+      "temp": 20,
+      "fill": 1,
+      "char": "medium",
+      "target": 12,
+      "swings": false,
+      "start": "2026-01-15",
+      "notes": "",
+      "done": "2026-12-05",
+      "tastings": [
+        {
+          "id": "mxaavp5jdxczb",
+          "date": "2026-05-01",
+          "color": 4,
+          "wood": null,
+          "sweet": null,
+          "harsh": null,
+          "bitter": 4,
+          "like": 2,
+          "abv": null,
+          "liters": null,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "mxaavovghqt7f",
+      "name": "Пшеничный",
+      "spirit": "whisky",
+      "volume": 50,
+      "abv": 63,
+      "temp": 20,
+      "fill": 2,
+      "char": "medium",
+      "target": 24,
+      "swings": true,
+      "start": "2026-03-01",
+      "notes": "",
+      "done": null,
+      "tastings": []
+    },
+    {
+      "id": "mxaavo3nueejb",
+      "name": "Яблочный",
+      "spirit": "samogon",
+      "volume": 20,
+      "abv": 62,
+      "temp": 22,
+      "fill": 1,
+      "char": "strong",
+      "target": 12,
+      "swings": false,
+      "start": "2026-06-10",
+      "notes": "",
+      "done": null,
+      "tastings": [
+        {
+          "id": "mxaavobyhv5ll",
+          "date": "2026-09-01",
+          "color": 2,
+          "wood": 2,
+          "sweet": 1,
+          "harsh": 3,
+          "bitter": 0,
+          "like": 3,
+          "abv": null,
+          "liters": null,
+          "note": ""
+        },
+        {
+          "id": "mxaavom5mmzdi",
+          "date": "2026-11-20",
+          "color": 3,
+          "wood": 3,
+          "sweet": 3,
+          "harsh": 2,
+          "bitter": 1,
+          "like": 4,
+          "abv": 59.5,
+          "liters": 19.2,
+          "note": "Мягко, ваниль"
+        }
+      ]
+    }
+  ]
+}

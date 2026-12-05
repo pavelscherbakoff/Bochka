@@ -1,0 +1,408 @@
+// Бочка — готов ли выдержанный дистиллят
+'use strict';
+const VERSION = 1;          // номер выпуска приложения
+const DATA_VERSION = 1;     // номер версии структуры данных (см. CLAUDE.md)
+const LS_KEY = 'bochka.v1'; // не менять: по другому ключу старые данные не найдутся
+const M = window.Model;
+const { SPIRITS, CHARS, COLORS, FILLS } = M;
+
+// ---------- Данные ----------
+// Шаги миграции: MIGRATIONS[n](d) переводит данные версии n-1 в версию n. Выпущенные шаги не менять.
+const MIGRATIONS = {};
+let S, readOnly = false;
+
+function load() {
+  const raw = localStorage.getItem(LS_KEY);
+  if (raw == null) return {};
+  try {
+    const d = JSON.parse(raw);
+    if (d && typeof d === 'object' && !Array.isArray(d)) return d;
+  } catch (e) { /* ниже */ }
+  try { localStorage.setItem(LS_KEY + '.unreadable', raw); } catch (e) { /* нет места */ }
+  return {};
+}
+function migrate(d) {
+  const from = Number(d.dataVersion) || (Object.keys(d).length ? 1 : DATA_VERSION);
+  if (from > DATA_VERSION) { readOnly = true; return d; }
+  if (from < DATA_VERSION) {
+    try { localStorage.setItem(LS_KEY + '.backup.' + from, JSON.stringify(d)); } catch (e) { /* нет места */ }
+    for (let v = from + 1; v <= DATA_VERSION; v++) if (MIGRATIONS[v]) d = MIGRATIONS[v](d) || d;
+  }
+  d.dataVersion = DATA_VERSION;
+  return d;
+}
+const SCORES = ['wood', 'sweet', 'harsh', 'bitter', 'like'];
+function ensureState() {
+  if (!Array.isArray(S.barrels)) S.barrels = [];
+  S.barrels = S.barrels.filter(b => b && typeof b === 'object' && !Array.isArray(b));
+  for (const b of S.barrels) {
+    if (typeof b.id !== 'string' || !b.id) b.id = uid();
+    if (!SPIRITS[b.spirit]) b.spirit = 'samogon';
+    if (!CHARS[b.char]) b.char = 'medium';
+    for (const [k, d] of [['volume', 20], ['abv', 62], ['temp', 20], ['fill', 1]]) if (!Number.isFinite(b[k]) || b[k] <= (k === 'temp' ? -50 : 0)) b[k] = d;
+    if (b.target != null && !(Number.isFinite(b.target) && b.target > 0)) delete b.target;
+    if (typeof b.name !== 'string') b.name = '';
+    if (typeof b.notes !== 'string') b.notes = '';
+    if (!M.isoOk(b.start)) b.start = today();
+    if (b.done != null && !M.isoOk(b.done)) b.done = null;
+    if (!Array.isArray(b.tastings)) b.tastings = [];
+    b.tastings = b.tastings.filter(t => t && typeof t === 'object' && M.isoOk(t.date));
+    for (const t of b.tastings) {
+      if (typeof t.id !== 'string' || !t.id) t.id = uid();
+      for (const k of ['color', ...SCORES]) if (t[k] != null && !Number.isFinite(t[k])) t[k] = null;
+    }
+  }
+}
+function save() {
+  if (readOnly) return;
+  try { localStorage.setItem(LS_KEY, JSON.stringify(S)); }
+  catch (e) { toast('Не удалось сохранить: память телефона заполнена'); }
+}
+
+// ---------- Помощники ----------
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function today() {
+  if (window.BOCHKA_TODAY) return window.BOCHKA_TODAY; // тесты подставляют дату
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+let toastTimer;
+function toast(text) {
+  const t = $('#toast'); t.textContent = text; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+};
+const fmtNum = (x, d = 1) => (Math.round(x * 10 ** d) / 10 ** d).toString().replace('.', ',');
+const fmtDate = s => new Date(s + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const fmtShort = s => new Date(s + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+// Реальный срок: «12 дней», «3 мес 5 дн», «1 год 2 мес»
+function fmtAge(d) {
+  if (d < 31) return `${d} ${plural(d, 'день', 'дня', 'дней')}`;
+  const mAll = Math.floor(d / M.MONTH), y = Math.floor(mAll / 12), m = mAll % 12, dd = Math.round(d - mAll * M.MONTH);
+  if (y) return `${y} ${plural(y, 'год', 'года', 'лет')}${m ? ` ${m} мес` : ''}`;
+  return `${m} мес${dd ? ` ${dd} дн` : ''}`;
+}
+// Эквивалентная выдержка в месяцах: «4,3 мес», «1,5 года», «3 года»
+function fmtEq(m) {
+  if (m < 12) return `${fmtNum(m)} мес`;
+  const y = Math.round(m / 12 * 10) / 10;
+  return Number.isInteger(y) ? `${y} ${plural(y, 'год', 'года', 'лет')}` : `${fmtNum(y)} года`;
+}
+const barrel = id => S.barrels.find(b => b.id === id);
+const fillName = n => (!Number.isFinite(n) || n < 1 ? '1-я' : n >= FILLS.length ? `${FILLS.length}-я и дальше` : `${n}-я`);
+const swatch = c => `<i class="sw" style="background:${COLORS[Math.max(0, Math.min(COLORS.length - 1, Math.round(c)))].hex}"></i>`;
+
+// ---------- Экраны ----------
+// Адреса: #/ — список, #/new — новая бочка, #/b/<id> — бочка, #/b/<id>/edit, #/b/<id>/taste
+function route() {
+  const h = location.hash.replace(/^#\/?/, '').split('/');
+  if (h[0] === 'new') return { view: 'edit' };
+  if (h[0] === 'b' && barrel(h[1])) return { view: h[2] === 'edit' ? 'edit' : h[2] === 'taste' ? 'taste' : 'barrel', b: barrel(h[1]) };
+  return { view: 'home' };
+}
+// Переходы внутри приложения кладутся в историю браузера: системная кнопка «назад» работает как ← в шапке
+const go = hash => { if (location.hash !== hash) history.pushState({ app: 1 }, '', hash); render(); };
+// Уйти с формы (или удалённой бочки) на hash: шагом назад по истории, если пришли из приложения
+function leave(hash) {
+  if (history.state && history.state.app) return history.back();
+  history.replaceState(null, '', hash);
+  render();
+}
+function back() {
+  const r = route();
+  if (r.view === 'home') return;
+  if (history.state && history.state.app) return history.back(); // вернёмся туда, откуда пришли (popstate)
+  history.replaceState(null, '', r.b && r.view !== 'barrel' ? `#/b/${r.b.id}` : '#/');
+  render();
+}
+
+function render() {
+  const r = route();
+  document.body.dataset.view = r.view;
+  $('#back').hidden = r.view === 'home';
+  $('#title').textContent = r.view === 'home' ? 'Бочка' : r.view === 'edit' ? (r.b ? 'Параметры бочки' : 'Новая бочка')
+    : r.view === 'taste' ? 'Дегустация' : r.b.name || 'Бочка';
+  $('#main').innerHTML = (readOnly ? '<div class="card warn">Эти данные сохранены более новой версией. Обновите страницу, чтобы открыть новую версию. Пока ничего не сохраняется.</div>' : '')
+    + (r.view === 'home' ? homeView() : r.view === 'edit' ? editView(r.b) : r.view === 'taste' ? tasteView(r.b) : barrelView(r.b));
+  window.scrollTo(0, 0);
+}
+
+// Полоса готовности: зоны «рано / пробовать / готово / поздно / переэкстракт», отметка — сейчас
+function progressBar(b, f) {
+  const sp = SPIRITS[b.spirit], max = sp.over * 1.25, pc = x => (Math.min(x, max) / max * 100).toFixed(1);
+  return `<div class="bar" role="img" aria-label="Готовность ${Math.round(f.p * 100)}%">
+    <span class="z soon" style="left:${pc(sp.start)}%;width:${pc(sp.ready[0] - sp.start)}%"></span>
+    <span class="z ready" style="left:${pc(sp.ready[0])}%;width:${pc(sp.ready[1] - sp.ready[0])}%"></span>
+    <span class="z late" style="left:${pc(sp.ready[1])}%;width:${pc(sp.over - sp.ready[1])}%"></span>
+    <span class="z over" style="left:${pc(sp.over)}%;right:0"></span>
+    <span class="now" style="left:${pc(f.p)}%"></span></div>`;
+}
+
+function homeView() {
+  const t = today();
+  const card = b => {
+    const f = M.forecast(b, t), v = M.verdict(b, t);
+    return `<button class="barrel" data-open="${b.id}">
+      <span class="head"><b>${esc(b.name || 'Бочка')}</b><span class="tag ${v.tone}">${v.title}</span></span>
+      <span class="sub">${SPIRITS[b.spirit].name} · ${fmtNum(b.volume)} л · ${fmtAge(f.age)}</span>
+      ${b.done ? '' : progressBar(b, f)}
+      <span class="sub">${swatch(f.color)} ≈ ${fmtEq(f.te)} в большой бочке · цель ${fmtEq(f.target)} · ${Math.round(f.p * 100)}%</span>
+    </button>`;
+  };
+  const act = S.barrels.filter(b => !b.done), done = S.barrels.filter(b => b.done);
+  return `
+    ${act.length ? act.map(card).join('') : `<section class="card intro">
+      <h2>Готов ли дистиллят в бочке?</h2>
+      <p>Добавьте бочку: объём, что выдерживаете, обжиг, температуру хранения и дату заливки.
+      Приложение посчитает, когда начинать пробовать и когда наступит окно готовности, а по вашим
+      дегустациям (цвет на глаз и вкус) скажет: рано, готово или пора снимать.</p></section>`}
+    <button class="btn primary wide big" id="new">+ Новая бочка</button>
+    ${done.length ? `<section class="card"><h2>Разлитые</h2><div class="done-list">${done.map(card).join('')}</div></section>` : ''}`;
+}
+
+function barrelView(b) {
+  const t = today(), f = M.forecast(b, t), v = M.verdict(b, t), next = M.nextTaste(b, t), sp = SPIRITS[b.spirit];
+  const ts = [...b.tastings].sort((x, y) => (x.date < y.date ? 1 : -1));
+  const fac = M.factors(b);
+  const row = (k, val) => `<li><span>${k}</span><b>${val}</b></li>`;
+  const dateRow = (k, d, cls = '') => `<li class="${cls}${d <= t ? ' past' : ''}"><span>${k}</span><b>${fmtDate(d)}</b></li>`;
+  const scores = x => [['wood', 'Дерево'], ['sweet', 'Ваниль'], ['harsh', 'Резкость'], ['bitter', 'Горечь'], ['like', 'Нравится']]
+    .filter(([k]) => Number.isFinite(x[k])).map(([k, n]) => `<span>${n} <b>${x[k]}</b></span>`).join('');
+  return `
+    <section class="card verdict ${v.tone}">
+      <div class="vt">${v.title}</div>
+      <p>${v.text}</p>
+      <p class="meta">${v.source === 'taste' ? 'Вывод по последней дегустации' : v.source === 'model' ? 'Вывод по расчёту' : `Разлито ${fmtDate(b.done)}`}</p>
+      ${next ? `<p class="next">Следующая проба: <b>${next === t ? 'сегодня' : fmtDate(next)}</b></p>` : ''}
+    </section>
+    ${b.done ? '' : '<button class="btn primary wide big" id="taste">Записать дегустацию</button>'}
+    <section class="card">
+      <h2>Выдержка</h2>
+      ${progressBar(b, f)}
+      <ul class="kv">
+        ${row('В бочке', `${fmtAge(f.age)} (с ${fmtDate(b.start)})`)}
+        ${row('Как в бочке 200 л', `≈ ${fmtEq(f.te)} · ${Math.round(f.p * 100)}% цели`)}
+        ${row('Ожидаемый цвет', `${swatch(f.color)} ${COLORS[Math.min(COLORS.length - 1, Math.round(f.color))].name}`)}
+        ${row('Испарилось', `≈ ${fmtNum(b.volume - f.liters)} л (≈ ${fmtNum(f.lossYear * 100)}% в год)`)}
+      </ul>
+      ${f.calibrated ? `<p class="meta">Скорость уточнена по цвету на глаз (${f.calibrated} ${plural(f.calibrated, 'проба', 'пробы', 'проб')}): ×${fmtNum(f.k, 2)} к расчёту.</p>` : ''}
+    </section>
+    <section class="card">
+      <h2>Прогноз</h2>
+      <ul class="kv dates">
+        ${dateRow('Начать пробовать', f.dates.start)}
+        ${dateRow('Окно готовности с', f.dates.ready, 'ready')}
+        ${dateRow('Цель (' + fmtEq(f.target) + ')', f.dates.best, 'ready')}
+        ${dateRow('Окно готовности до', f.dates.readyEnd, 'ready')}
+        ${dateRow('Риск переэкстракта после', f.dates.over, 'over')}
+      </ul>
+      <p class="meta">Один день в этой бочке ≈ ${fmtNum(f.rate, 2)} дня в эталонной (200 л, новая, средний обжиг, 20 °C, 62%).
+        Прогноз приблизительный: решает вкус.</p>
+    </section>
+    <section class="card">
+      <h2>Дегустации</h2>
+      ${ts.length ? `<ul class="tastes">${ts.map(x => `<li>
+        <div class="th"><b>${fmtDate(x.date)}</b> <span class="meta">${fmtAge(Math.max(0, M.days(b.start, x.date)))}</span>
+          <button class="icon-btn small" data-deltaste="${x.id}" aria-label="Удалить дегустацию">✕</button></div>
+        <div class="ts">${Number.isFinite(x.color) ? `<span>${swatch(x.color)} ${COLORS[x.color].name}</span>` : ''}${scores(x)}
+          ${Number.isFinite(x.abv) ? `<span>${fmtNum(x.abv)}%</span>` : ''}${Number.isFinite(x.liters) ? `<span>${fmtNum(x.liters)} л</span>` : ''}</div>
+        ${x.note ? `<div class="note">${esc(x.note)}</div>` : ''}</li>`).join('')}</ul>`
+        : '<p class="meta">Пока нет. Отливайте немного из бочки, оцените цвет на белом фоне и вкус — так прогноз станет точнее.</p>'}
+    </section>
+    <section class="card">
+      <h2>Параметры</h2>
+      <ul class="kv">
+        ${row('Что', sp.name)}
+        ${row('Объём', `${fmtNum(b.volume)} л · ×${fmtNum(fac.volume, 2)}`)}
+        ${row('Заливка', `${fillName(b.fill)} · ×${fmtNum(fac.fill, 2)}`)}
+        ${row('Обжиг', `${CHARS[b.char].name} · ×${fmtNum(fac.char, 2)}`)}
+        ${row('Крепость заливки', `${fmtNum(b.abv)}% · ×${fmtNum(fac.abv, 2)}`)}
+        ${row('Хранение', `${fmtNum(b.temp)} °C${b.swings ? ', перепады' : ''} · ×${fmtNum(fac.temp * fac.swings, 2)}`)}
+        ${row('Цель', `как ${fmtEq(f.target)} в бочке 200 л`)}
+      </ul>
+      ${b.notes ? `<p class="note">${esc(b.notes)}</p>` : ''}
+      <div class="row two">
+        <button class="btn" id="edit">Изменить</button>
+        <button class="btn" id="done">${b.done ? 'Вернуть в бочку' : 'Разлить'}</button>
+      </div>
+      <button class="btn danger wide" id="delete">Удалить бочку</button>
+    </section>
+    ${howCard()}`;
+}
+
+function howCard() {
+  return `<details class="card how"><summary>Как считается</summary>
+    <p><b>Объём.</b> Чем меньше бочка, тем больше дерева на литр: скорость ∝ (200 / V)<sup>1/3</sup>.
+      20 л ≈ в 2,2 раза быстрее бочки на 200 л, 5 л — в 3,4 раза.</p>
+    <p><b>Температура.</b> Экстракция ускоряется в тепле (закон Аррениуса, ≈ ×1,5 на каждые +10 °C).
+      Сильные перепады температуры (дача, гараж) дают ещё ≈ +15%.</p>
+    <p><b>Крепость.</b> Крепкий дистиллят (≈ 60–65%) быстрее берёт цвет и вкус из дуба, слабый — медленнее.</p>
+    <p><b>Заливка и обжиг.</b> Каждая следующая заливка отдаёт меньше: 1-я ×1, 2-я ×0,6, 3-я ×0,45, 4-я ×0,35, дальше ×0,25.
+      Сильный обжиг ×1,2, слабый ×0,8.</p>
+    <p><b>Цвет.</b> Цвет набирается быстро в начале и всё медленнее потом (модель Пелега). Оценки цвета на глаз
+      уточняют скорость именно вашей бочки.</p>
+    <p><b>Вкус решает.</b> Горечь и вяжущие танины — переэкстракт, пора снимать. Мягко, дерево и ваниль на месте,
+      а нравится на 4–5 — готово. Резкий спирт и мало дерева — рано.</p>
+    <p class="meta">Коэффициенты взяты из исследований выдержки бренди и виски и опыта домашних дистилляторов;
+      для конкретной бочки они приблизительные.</p></details>`;
+}
+
+// Кнопки-переключатели: группа .seg[data-name] с кнопками [data-v], выбранная — .on
+function seg(name, opts, cur, cls = '') {
+  return `<div class="seg ${cls}" data-name="${name}" role="radiogroup">${opts.map(([v, label]) =>
+    `<button type="button" data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}" role="radio" aria-checked="${String(v) === String(cur)}">${label}</button>`).join('')}</div>`;
+}
+const segVal = name => { const b = $(`.seg[data-name="${name}"] .on`); return b ? b.dataset.v : null; };
+
+function editView(b) {
+  const x = b || { name: '', spirit: 'samogon', volume: 20, fill: 1, char: 'medium', abv: 62, temp: 20, swings: false, start: today(), notes: '' };
+  const tgt = b ? M.target(b) : SPIRITS.samogon.target;
+  const n = S.barrels.length + 1;
+  return `
+    <form class="card form" id="barrel-form" autocomplete="off">
+      <label>Название<input name="name" value="${esc(x.name)}" placeholder="Бочка ${n}" maxlength="60"></label>
+      <div class="fld"><span>Что выдерживаете</span>
+        ${seg('spirit', Object.entries(SPIRITS).map(([k, s]) => [k, s.name]), x.spirit)}
+        <p class="meta" id="spirit-hint">${SPIRITS[x.spirit].hint}</p></div>
+      <div class="two-col">
+        <label>Объём бочки, л<input name="volume" type="number" inputmode="decimal" min="0.5" max="1000" step="0.5" value="${x.volume}" required></label>
+        <label>Крепость заливки, %<input name="abv" type="number" inputmode="decimal" min="30" max="96" step="0.5" value="${x.abv}" required></label>
+      </div>
+      <div class="fld"><span>Которая заливка в эту бочку</span>
+        ${seg('fill', FILLS.map((_, i) => [i + 1, i + 1 === FILLS.length ? `${i + 1}+` : String(i + 1)]), Math.min(FILLS.length, Math.max(1, Math.round(x.fill) || 1)))}</div>
+      <div class="fld"><span>Обжиг</span>${seg('char', Object.entries(CHARS).map(([k, c]) => [k, c.name]), x.char)}</div>
+      <div class="two-col">
+        <label>Температура, °C<input name="temp" type="number" inputmode="decimal" min="-10" max="45" step="1" value="${x.temp}" required></label>
+        <label>Дата заливки<input name="start" type="date" value="${x.start}" max="${today()}" required></label>
+      </div>
+      <label class="check"><input name="swings" type="checkbox" ${x.swings ? 'checked' : ''}> Сильные перепады температуры (дача, гараж, балкон)</label>
+      <div class="fld"><span>Цель: как выдержка в большой бочке (200 л)</span>
+        ${seg('target', [[6, '6 мес'], [12, '1 год'], [24, '2 года'], [36, '3 года'], [60, '5 лет']], tgt)}
+        <p class="meta">Самогону обычно хватает года, виски — 2–4 лет. Не знаете — оставьте как есть.</p></div>
+      <label>Заметки<textarea name="notes" rows="2" maxlength="500" placeholder="Сырьё, бочка, где куплена…">${esc(x.notes)}</textarea></label>
+      <button class="btn primary wide big" type="submit">${b ? 'Сохранить' : 'Залить в бочку'}</button>
+    </form>`;
+}
+function saveBarrel(b) {
+  const fm = $('#barrel-form'), v = k => fm.elements[k].value.trim();
+  if (!fm.reportValidity()) return;
+  const data = {
+    name: v('name') || `Бочка ${S.barrels.length + (b ? 0 : 1)}`,
+    spirit: segVal('spirit'), volume: Number(v('volume')), abv: Number(v('abv')), temp: Number(v('temp')),
+    fill: Number(segVal('fill')), char: segVal('char'),
+    target: segVal('target') ? Number(segVal('target')) : b ? M.target(b) : SPIRITS[segVal('spirit')].target,
+    swings: fm.elements.swings.checked, start: v('start'), notes: v('notes'),
+  };
+  if (b) { Object.assign(b, data); save(); return leave(`#/b/${b.id}`); }
+  b = { id: uid(), ...data, done: null, tastings: [] };
+  S.barrels.unshift(b);
+  save();
+  history.replaceState(history.state, '', `#/b/${b.id}`); // форма новой бочки заменяется самой бочкой
+  render();
+}
+
+function tasteView(b) {
+  const sc = (name, label, hint, lo = 0) => `<div class="fld"><span>${label} <small>${hint}</small></span>
+    ${seg(name, Array.from({ length: 6 - lo }, (_, i) => [i + lo, String(i + lo)]), '', 'nums')}</div>`;
+  return `
+    <form class="card form" id="taste-form" autocomplete="off">
+      <label>Дата<input name="date" type="date" value="${today()}" min="${b.start}" max="${today()}" required></label>
+      <div class="fld"><span>Цвет <small>в прозрачном стакане на белом фоне</small></span>
+        <div class="seg colors" data-name="color" role="radiogroup">${COLORS.map((c, i) =>
+          `<button type="button" data-v="${i}" role="radio" aria-checked="false" aria-label="${c.name}"><i style="background:${c.hex}"></i></button>`).join('')}</div>
+        <p class="meta" id="color-name">Не выбран</p></div>
+      ${sc('wood', 'Дерево, дуб', '0 — нет, 5 — очень много')}
+      ${sc('sweet', 'Ваниль, карамель, сухофрукты', '0 — нет, 5 — ярко')}
+      ${sc('harsh', 'Резкость спирта, сивушность', '0 — мягко, 5 — обжигает')}
+      ${sc('bitter', 'Горечь, вяжет язык', '0 — нет, 5 — сильно')}
+      ${sc('like', 'Нравится', '1 — нет, 5 — очень', 1)}
+      <div class="two-col">
+        <label>Крепость, % <small>если мерили</small><input name="abv" type="number" inputmode="decimal" min="20" max="96" step="0.1"></label>
+        <label>Осталось, л <small>если мерили</small><input name="liters" type="number" inputmode="decimal" min="0" max="1000" step="0.1"></label>
+      </div>
+      <label>Заметка<textarea name="note" rows="2" maxlength="500" placeholder="Аромат, послевкусие…"></textarea></label>
+      <button class="btn primary wide big" type="submit">Сохранить дегустацию</button>
+      <p class="meta">Можно заполнить не всё: хватит цвета или одной оценки.</p>
+    </form>`;
+}
+function saveTaste(b) {
+  const fm = $('#taste-form');
+  if (!fm.reportValidity()) return;
+  const n = k => { const s = fm.elements[k].value.trim().replace(',', '.'); return s === '' ? null : Number(s); };
+  const sv = k => { const s = segVal(k); return s == null ? null : Number(s); };
+  const t = { id: uid(), date: fm.elements.date.value, color: sv('color') };
+  for (const k of SCORES) t[k] = sv(k);
+  t.abv = n('abv'); t.liters = n('liters');
+  t.note = fm.elements.note.value.trim();
+  if (t.color == null && SCORES.every(k => t[k] == null) && !t.note && t.abv == null && t.liters == null) return toast('Отметьте хотя бы цвет или одну оценку');
+  b.tastings.push(t);
+  save();
+  leave(`#/b/${b.id}`);
+  const v = M.verdict(b, today());
+  toast(`${v.title}${v.source === 'taste' ? ' — по вкусу' : ''}`);
+}
+
+// ---------- События ----------
+document.addEventListener('click', e => {
+  const btn = e.target.closest('button'); if (!btn || btn.disabled) return;
+  const r = route();
+  const segEl = btn.closest('.seg');
+  if (segEl) {
+    const was = btn.classList.contains('on');
+    segEl.querySelectorAll('button').forEach(x => { x.classList.remove('on'); x.setAttribute('aria-checked', 'false'); });
+    // в дегустации выбор можно снять повторным нажатием; в параметрах бочки что-то всегда выбрано
+    if (!(was && r.view === 'taste')) { btn.classList.add('on'); btn.setAttribute('aria-checked', 'true'); }
+    if (segEl.dataset.name === 'color') { const on = segEl.querySelector('.on'); $('#color-name').textContent = on ? COLORS[on.dataset.v].name : 'Не выбран'; }
+    if (segEl.dataset.name === 'spirit') {
+      const sp = SPIRITS[btn.dataset.v];
+      $('#spirit-hint').textContent = sp.hint;
+      if (!r.b) $$('.seg[data-name="target"] button').forEach(x => x.classList.toggle('on', Number(x.dataset.v) === sp.target));
+    }
+    return;
+  }
+  if (btn.id === 'back') return back();
+  if (btn.id === 'new') return go('#/new');
+  if (btn.dataset.open) return go(`#/b/${btn.dataset.open}`);
+  if (!r.b) return;
+  const b = r.b;
+  if (btn.id === 'taste') return go(`#/b/${b.id}/taste`);
+  if (btn.id === 'edit') return go(`#/b/${b.id}/edit`);
+  if (btn.id === 'done') {
+    if (b.done) b.done = null;
+    else {
+      if (!confirm('Разлить? Расчёт остановится на сегодняшней дате.')) return;
+      b.done = today();
+    }
+    save(); return render();
+  }
+  if (btn.id === 'delete') {
+    if (!confirm(`Удалить «${b.name}» вместе с дегустациями?`)) return;
+    S.barrels = S.barrels.filter(x => x !== b);
+    save(); return leave('#/');
+  }
+  if (btn.dataset.deltaste) {
+    if (!confirm('Удалить дегустацию?')) return;
+    b.tastings = b.tastings.filter(t => t.id !== btn.dataset.deltaste);
+    save(); return render();
+  }
+});
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const r = route();
+  if (e.target.id === 'barrel-form') return saveBarrel(r.b);
+  if (e.target.id === 'taste-form' && r.b) return saveTaste(r.b);
+});
+window.addEventListener('popstate', render);
+
+// ---------- Запуск ----------
+S = migrate(load());
+ensureState();
+render();
+window.__bochka = { get state() { return S; }, VERSION, DATA_VERSION, render, today };
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
