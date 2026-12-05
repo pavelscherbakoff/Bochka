@@ -1,6 +1,6 @@
 // Файлы приложения хранятся на телефоне и работают без интернета.
 // При наличии сети всегда берётся свежая версия с сервера (если сервер отвечает быстрее 4 секунд).
-const CACHE = 'bochka-v3';
+const CACHE = 'bochka-v4';
 const FILES = ['./', 'index.html', 'style.css', 'model.js', 'app.js', 'fonts/golos-cyrillic.woff2', 'fonts/golos-latin.woff2',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

@@ -36,11 +36,11 @@ test('новая бочка самогона: параметры сохране�
   assert.deepEqual(p.errs, []);
 });
 
-test('форма бочки: четыре параметра по порядку — объём, обжиг, заливка, крепость; цели и температуры нет', async () => {
+test('форма бочки: пять параметров по порядку — объём, дуб, обжиг, заливка, крепость; цели и температуры нет', async () => {
   const p = await open();
   await p.click('#new');
   const labels = await p.locator('#barrel-form label, #barrel-form .fld > span').allTextContents();
-  const order = ['1. Объём', '2. Обжиг', '3. Которая', '4. Крепость'].map(x => labels.findIndex(l => l.startsWith(x)));
+  const order = ['1. Объём', '2. Дуб', '3. Обжиг', '4. Которая', '5. Крепость'].map(x => labels.findIndex(l => l.startsWith(x)));
   assert.ok(order.every((x, k) => x >= 0 && (k === 0 || x > order[k - 1])), JSON.stringify(labels));
   assert.equal(await p.locator('[name=temp], [name=swings], .seg[data-name=target]').count(), 0);
   await p.click('.seg[data-name=spirit] [data-v=whisky]');
@@ -48,7 +48,7 @@ test('форма бочки: четыре параметра по порядку
   await p.click('#barrel-form [type=submit]');
   await p.waitForSelector('.verdict');
   const b = (await state(p)).barrels[0];
-  assert.deepEqual([b.spirit, b.name, 'target' in b, 'temp' in b], ['whisky', 'Бочка 1', false, false]);
+  assert.deepEqual([b.spirit, b.name, b.oak, 'target' in b, 'temp' in b], ['whisky', 'Бочка 1', 'caucasian', false, false]);
   assert.match(await p.textContent('.card:has(.dates)'), /Виски: в эталонной бочке готов за 3 года/);
   assert.deepEqual(p.errs, []);
 });
@@ -144,7 +144,7 @@ test('после перезагрузки всё на месте, адрес б�
 });
 
 test('время идёт: та же бочка через полгода — другой вывод', async () => {
-  const data = { dataVersion: 1, barrels: [{ id: 'a', name: 'Тест', spirit: 'samogon', volume: 20, fill: 1, char: 'medium',
+  const data = { dataVersion: 1, barrels: [{ id: 'a', name: 'Тест', spirit: 'samogon', volume: 20, oak: 'american', fill: 1, char: 'medium',
     abv: 62, temp: 20, swings: false, target: 12, start: '2026-01-01', done: null, notes: '', tastings: [] }] };
   const early = await open({ data, today: '2026-01-20' });
   assert.match(await early.textContent('.barrel .tag'), /Рано/);
@@ -213,5 +213,26 @@ test('размеры, которые не сходятся с объёмом, �
   await p.fill('[name=dhead]', '70');
   await p.click('#barrel-form [type=submit]');
   assert.match(await p.textContent('#toast'), /не сходятся/);
+  assert.deepEqual(p.errs, []);
+});
+
+test('дуб: по умолчанию кавказский, американский — дольше, видно в параметрах', async () => {
+  const p = await open();
+  await p.click('#new');
+  assert.equal(await p.getAttribute('.seg[data-name=oak] .on', 'data-v'), 'caucasian');
+  assert.match(await p.textContent('#oak-hint'), /танинов/);
+  await p.click('.seg[data-name=oak] [data-v=american]');
+  assert.match(await p.textContent('#oak-hint'), /эталон/);
+  await p.fill('[name=name]', 'Американка');
+  await p.click('#barrel-form [type=submit]');
+  await p.waitForSelector('.verdict');
+  assert.match(await p.textContent('.card:has(#edit)'), /Дуб\s*Американский · ×1/);
+  const am = (await state(p)).barrels[0];
+  await back(p);
+  await newBarrel(p, { name: 'Кавказ', start: am.start });
+  assert.match(await p.textContent('.card:has(#edit)'), /Дуб\s*Кавказский · ×1,7/);
+  const st = await state(p);
+  const best = b => M.forecast(b, '2026-12-05').dates.best;
+  assert.ok(best(st.barrels[0]) < best(st.barrels.find(b => b.name === 'Американка')), 'кавказский быстрее');
   assert.deepEqual(p.errs, []);
 });

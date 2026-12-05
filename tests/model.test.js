@@ -3,7 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const M = require('../model.js');
 
-const base = o => ({ spirit: 'samogon', volume: 20, fill: 1, char: 'medium', abv: 62,
+// В тестах по умолчанию — американский дуб (эталон, ×1), чтобы проверять остальные поправки в чистом виде
+const base = o => ({ spirit: 'samogon', volume: 20, oak: 'american', fill: 1, char: 'medium', abv: 62,
   start: '2026-01-01', tastings: [], ...o });
 const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg}: ${a} ≈ ${b}`);
 
@@ -21,14 +22,23 @@ test('объём: таблица «12 мес в 200 л» = 58–62 дня в 1 �
   }
 });
 
-test('прогноз только по четырём параметрам: объём, обжиг, заливка, крепость', () => {
-  assert.deepEqual(Object.keys(M.factors(base())), ['volume', 'char', 'fill', 'abv']);
+test('прогноз только по пяти параметрам: объём, дуб, обжиг, заливка, крепость', () => {
+  assert.deepEqual(Object.keys(M.factors(base())), ['volume', 'oak', 'char', 'fill', 'abv']);
   // поля версии 1 (температура, перепады, выбранная цель) остаются в данных, но не влияют на расчёт
   const old = base({ temp: 30, swings: true, target: 60 });
   assert.equal(M.rate(old), M.rate(base()));
   assert.deepEqual(M.forecast(old, '2026-05-01'), M.forecast(base(), '2026-05-01'));
   assert.equal(M.target(base()), 12);
   assert.equal(M.target(base({ spirit: 'whisky', target: 6 })), 36);
+});
+
+test('дуб: кавказский ×1,7, французский ×1,3, американский ×1; без поля — кавказский', () => {
+  assert.deepEqual(['caucasian', 'french', 'american'].map(oak => M.factors(base({ oak })).oak), [1.7, 1.3, 1]);
+  assert.equal(M.factors(base({ oak: undefined })).oak, 1.7, 'бочки прежних выпусков');
+  assert.equal(M.factors(base({ oak: 'бук' })).oak, 1.7);
+  // 20 л, кавказский дуб: самогон ≈ 3,3 мес, виски ≈ 10 мес
+  near(M.days('2026-01-01', M.forecast(base({ oak: 'caucasian' }), '2026-01-01').dates.best) / M.MONTH, 3.3, 0.2, 'самогон');
+  near(M.days('2026-01-01', M.forecast(base({ oak: 'caucasian', spirit: 'whisky' }), '2026-01-01').dates.best) / M.MONTH, 9.8, 0.3, 'виски');
 });
 
 test('заливка, обжиг, крепость', () => {

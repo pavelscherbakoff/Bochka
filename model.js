@@ -2,8 +2,8 @@
 // (window.Model), и в Node (require), поэтому расчёты проверяются быстрыми тестами без браузера.
 //
 // Идея: всё сводится к «эквивалентной выдержке» — сколько месяцев понадобилось бы для того же результата
-// в эталонной бочке: 200 л, новая (первая заливка), средний обжиг, крепость заливки 62 %.
-// Прогноз строится по четырём параметрам бочки: объём, обжиг, которая по счёту заливка, крепость заливки.
+// в эталонной бочке: 200 л, американский дуб, новая (первая заливка), средний обжиг, крепость заливки 62 %.
+// Прогноз строится по пяти параметрам бочки: объём, дуб, обжиг, которая по счёту заливка, крепость заливки.
 // Каждый день в реальной бочке даёт rate эталонных дней. Готовность = эквивалентная выдержка / срок напитка
 // (SPIRITS[...].target задан в приложении, не выбирается).
 // Цвет на глаз уточняет скорость конкретной бочки (модель Пелега), вкус — решает окончательно.
@@ -33,6 +33,15 @@
   };
   // Которая по счёту заливка в эту бочку: каждая следующая отдаёт меньше
   const FILLS = [1, 0.6, 0.45, 0.35, 0.25];
+  // Порода дуба. Сроки эталона взяты из практики виски — это в основном американский дуб (Quercus alba).
+  // Европейский дуб (Q. robur, Q. petraea; кавказский, французский) содержит в разы больше эллаготаннинов и
+  // отдаёт цвет и танины быстрее. Множители — оценка, уточняются по опыту и дегустациям.
+  const OAKS = {
+    caucasian: { name: 'Кавказский', f: 1.7, hint: 'Самый «агрессивный»: много танинов, быстро даёт цвет и вяжущий вкус' },
+    french: { name: 'Французский', f: 1.3, hint: 'Танинов больше, чем у американского, мягче кавказского' },
+    american: { name: 'Американский', f: 1, hint: 'Мягкий: меньше танинов, больше ванили и кокоса; эталон расчёта' },
+  };
+  const OAK_DEFAULT = 'caucasian';
   const CHARS = {
     light: { name: 'Слабый', f: 0.8 },
     medium: { name: 'Средний', f: 1 },
@@ -87,9 +96,10 @@
   const fAbv = a => clamp(1 + 0.02 * (num(a, REF.abv) - REF.abv), 0.6, 1.2);
   const fFill = n => FILLS[clamp(Math.round(num(n, 1)), 1, FILLS.length) - 1];
   const fChar = c => (CHARS[c] || CHARS.medium).f;
+  const fOak = o => (OAKS[o] || OAKS[OAK_DEFAULT]).f; // у бочек без поля oak — кавказский (выпуски 1–3)
   // Поля temp, swings, target из версии 1 больше не читаются (остаются в данных)
   function factors(b) {
-    return { volume: contact(b).factor, char: fChar(b.char), fill: fFill(b.fill), abv: fAbv(b.abv) };
+    return { volume: contact(b).factor, oak: fOak(b.oak), char: fChar(b.char), fill: fFill(b.fill), abv: fAbv(b.abv) };
   }
   /** Сколько эталонных дней даёт один реальный день (без уточнения по цвету) */
   const rate = b => Object.values(factors(b)).reduce((a, x) => a * x, 1);
@@ -191,7 +201,7 @@
     return toUTC(d) < toUTC(today) ? today : d;
   }
 
-  const api = { REF, REF_DIMS, REF_SV, MONTH, staveFor, geometry, contact, SPIRITS, FILLS, CHARS, COLORS, CMAX, K1, RECENT_TASTE_DAYS,
+  const api = { REF, REF_DIMS, REF_SV, MONTH, staveFor, geometry, contact, SPIRITS, FILLS, OAKS, OAK_DEFAULT, CHARS, COLORS, CMAX, K1, RECENT_TASTE_DAYS,
     isoOk, days, addDays, factors, rate, colorAt, teForColor, calibration, target, phaseOf,
     forecast, tasteVerdict, verdict, nextTaste, VERDICTS };
   if (typeof module === 'object' && module.exports) module.exports = api;

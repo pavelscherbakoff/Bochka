@@ -1,10 +1,10 @@
 // Бочка — готов ли выдержанный дистиллят
 'use strict';
-const VERSION = 3;          // номер выпуска приложения
+const VERSION = 4;          // номер выпуска приложения
 const DATA_VERSION = 1;     // номер версии структуры данных (см. CLAUDE.md)
 const LS_KEY = 'bochka.v1'; // не менять: по другому ключу старые данные не найдутся
 const M = window.Model;
-const { SPIRITS, CHARS, COLORS, FILLS } = M;
+const { SPIRITS, OAKS, CHARS, COLORS, FILLS } = M;
 
 // ---------- Данные ----------
 // Шаги миграции: MIGRATIONS[n](d) переводит данные версии n-1 в версию n. Выпущенные шаги не менять.
@@ -39,6 +39,7 @@ function ensureState() {
     if (typeof b.id !== 'string' || !b.id) b.id = uid();
     if (!SPIRITS[b.spirit]) b.spirit = 'samogon';
     if (!CHARS[b.char]) b.char = 'medium';
+    if (!OAKS[b.oak]) b.oak = M.OAK_DEFAULT; // бочки выпусков 1–3 — кавказский дуб
     for (const [k, d] of [['volume', 20], ['abv', 62], ['fill', 1]]) if (!Number.isFinite(b[k]) || b[k] <= 0) b[k] = d;
     if (typeof b.name !== 'string') b.name = '';
     if (typeof b.notes !== 'string') b.notes = '';
@@ -222,6 +223,7 @@ function barrelView(b) {
         ${row('Объём', `${fmtNum(b.volume)} л`)}
         ${row(b.dims ? `Дерево на литр (по размерам ${fmtNum(b.dims.h)} × ${fmtNum(b.dims.bilge)} × ${fmtNum(b.dims.head)} см)` : 'Дерево на литр',
           `${Math.round(M.contact(b).sv)} см² · ×${fmtNum(fac.volume, 2)}`)}
+        ${row('Дуб', `${OAKS[b.oak].name} · ×${fmtNum(fac.oak, 2)}`)}
         ${row('Обжиг', `${CHARS[b.char].name} · ×${fmtNum(fac.char, 2)}`)}
         ${row('Заливка', `${fillName(b.fill)} · ×${fmtNum(fac.fill, 2)}`)}
         ${row('Крепость заливки', `${fmtNum(b.abv)}% · ×${fmtNum(fac.abv, 2)}`)}
@@ -238,15 +240,17 @@ function barrelView(b) {
 
 function howCard() {
   return `<details class="card how"><summary>Как считается</summary>
-    <p>Прогноз — по четырём параметрам бочки. За эталон взята бочка 200 л, новая, средний обжиг, заливка 62%:
-      в ней самогон готов за 1 год, виски — за 3 года.</p>
+    <p>Прогноз — по пяти параметрам бочки. За эталон взята бочка 200 л из американского дуба, новая, средний обжиг,
+      заливка 62%: в ней самогон готов за 1 год, виски — за 3 года.</p>
     <p><b>1. Объём → площадь дерева.</b> Скорость пропорциональна площади соприкосновения дистиллята с дубом
       на литр. У бочки 200 л это ≈ ${Math.round(M.REF_SV)} см²/л. Если указаны размеры бочки, площадь считается по ним
       (боковина с выпуклостью и два дна, изнутри — минус толщина клёпки). Если нет — форма берётся как у бочки 200 л:
       20 л ≈ 191 см²/л (×2,15), 5 л ≈ 304 см²/л (×3,4).</p>
-    <p><b>2. Обжиг.</b> Сильный ×1,2, средний ×1, слабый ×0,8.</p>
-    <p><b>3. Заливка.</b> Каждая следующая отдаёт меньше: 1-я ×1, 2-я ×0,6, 3-я ×0,45, 4-я ×0,35, дальше ×0,25.</p>
-    <p><b>4. Крепость.</b> Крепкий дистиллят (≈ 60–65%) быстрее берёт цвет и вкус из дуба, слабый — медленнее.</p>
+    <p><b>2. Дуб.</b> Кавказский ×1,7, французский ×1,3, американский ×1: в европейском дубе в разы больше танинов,
+      цвет и вкус он отдаёт быстрее (множители — оценка).</p>
+    <p><b>3. Обжиг.</b> Сильный ×1,2, средний ×1, слабый ×0,8.</p>
+    <p><b>4. Заливка.</b> Каждая следующая отдаёт меньше: 1-я ×1, 2-я ×0,6, 3-я ×0,45, 4-я ×0,35, дальше ×0,25.</p>
+    <p><b>5. Крепость.</b> Крепкий дистиллят (≈ 60–65%) быстрее берёт цвет и вкус из дуба, слабый — медленнее.</p>
     <p><b>Цвет.</b> Цвет набирается быстро в начале и всё медленнее потом (модель Пелега). Оценки цвета на глаз
       уточняют скорость именно вашей бочки.</p>
     <p><b>Вкус решает.</b> Горечь и вяжущие танины — переэкстракт, пора снимать. Мягко, дерево и ваниль на месте,
@@ -263,7 +267,7 @@ function seg(name, opts, cur, cls = '') {
 const segVal = name => { const b = $(`.seg[data-name="${name}"] .on`); return b ? b.dataset.v : null; };
 
 function editView(b) {
-  const x = b || { name: '', spirit: 'samogon', volume: 20, fill: 1, char: 'medium', abv: 62, start: today(), notes: '' };
+  const x = b || { name: '', spirit: 'samogon', volume: 20, oak: M.OAK_DEFAULT, fill: 1, char: 'medium', abv: 62, start: today(), notes: '' };
   const n = S.barrels.length + 1;
   return `
     <form class="card form" id="barrel-form" autocomplete="off">
@@ -282,10 +286,12 @@ function editView(b) {
         <label>Толщина клёпки, см<input name="dstave" type="number" inputmode="decimal" min="0.3" max="6" step="0.1" value="${x.dims && x.dims.stave != null ? x.dims.stave : ''}" placeholder="≈ ${fmtNum(M.staveFor(x.volume))} — по объёму"></label>
       </div></details>
       <p class="meta contact" id="contact-info">${contactInfo(x)}</p>
-      <div class="fld"><span>2. Обжиг</span>${seg('char', Object.entries(CHARS).map(([k, c]) => [k, c.name]), x.char)}</div>
-      <div class="fld"><span>3. Которая по счёту заливка в эту бочку</span>
+      <div class="fld"><span>2. Дуб</span>${seg('oak', Object.entries(OAKS).map(([k, o]) => [k, o.name]), x.oak)}
+        <p class="meta" id="oak-hint">${OAKS[x.oak].hint}</p></div>
+      <div class="fld"><span>3. Обжиг</span>${seg('char', Object.entries(CHARS).map(([k, c]) => [k, c.name]), x.char)}</div>
+      <div class="fld"><span>4. Которая по счёту заливка в эту бочку</span>
         ${seg('fill', FILLS.map((_, i) => [i + 1, i + 1 === FILLS.length ? `${i + 1}+` : String(i + 1)]), Math.min(FILLS.length, Math.max(1, Math.round(x.fill) || 1)))}</div>
-      <label>4. Крепость заливки, %<input name="abv" type="number" inputmode="decimal" min="30" max="96" step="0.5" value="${x.abv}" required></label>
+      <label>5. Крепость заливки, %<input name="abv" type="number" inputmode="decimal" min="30" max="96" step="0.5" value="${x.abv}" required></label>
       <label>Дата заливки<input name="start" type="date" value="${x.start}" max="${today()}" required></label>
       <p class="meta">Дальше прогноз уточняется по дегустациям: цвету на глаз и вкусу.</p>
       <label>Заметки<textarea name="notes" rows="2" maxlength="500" placeholder="Сырьё, бочка, где куплена…">${esc(x.notes)}</textarea></label>
@@ -320,7 +326,7 @@ function saveBarrel(b) {
   if (dims && !M.geometry({ ...dims, stave: dims.stave ?? M.staveFor(Number(v('volume'))) })) return toast('Размеры не сходятся: диаметр в середине должен быть не меньше диаметра дна');
   const data = {
     name: v('name') || `Бочка ${S.barrels.length + (b ? 0 : 1)}`,
-    spirit: segVal('spirit'), volume: Number(v('volume')), dims, char: segVal('char'), fill: Number(segVal('fill')),
+    spirit: segVal('spirit'), volume: Number(v('volume')), dims, oak: segVal('oak'), char: segVal('char'), fill: Number(segVal('fill')),
     abv: Number(v('abv')), start: v('start'), notes: v('notes'),
   };
   if (b) { Object.assign(b, data); save(); return leave(`#/b/${b.id}`); }
@@ -383,6 +389,7 @@ document.addEventListener('click', e => {
     // в дегустации выбор можно снять повторным нажатием; в параметрах бочки что-то всегда выбрано
     if (!(was && r.view === 'taste')) { btn.classList.add('on'); btn.setAttribute('aria-checked', 'true'); }
     if (segEl.dataset.name === 'color') { const on = segEl.querySelector('.on'); $('#color-name').textContent = on ? COLORS[on.dataset.v].name : 'Не выбран'; }
+    if (segEl.dataset.name === 'oak') $('#oak-hint').textContent = OAKS[btn.dataset.v].hint;
     if (segEl.dataset.name === 'spirit') {
       const sp = SPIRITS[btn.dataset.v];
       $('#spirit-hint').textContent = sp.hint;

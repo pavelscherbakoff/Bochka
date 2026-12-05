@@ -51,6 +51,16 @@ test('данные версии 1: температура и выбранная 
   assert.deepEqual(p.errs, []);
 });
 
+test('бочки прежних выпусков без породы дуба считаются кавказскими', async () => {
+  const data = JSON.parse(fs.readFileSync(path.join(FIX, 'data-1.json'), 'utf8'));
+  const p = await open({ data });
+  const s = await state(p);
+  assert.ok(s.barrels.every(b => b.oak === 'caucasian'));
+  await p.click(`[data-open="${data.barrels[0].id}"]`);
+  assert.match(await p.textContent('.card:has(#edit)'), /Кавказский/);
+  assert.deepEqual(p.errs, []);
+});
+
 test('неизвестные поля не теряются', async () => {
   const data = JSON.parse(fs.readFileSync(path.join(FIX, 'data-1.json'), 'utf8'));
   data.futureField = { x: 1 };
