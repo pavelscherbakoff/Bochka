@@ -1,6 +1,6 @@
 // Бочка — готов ли выдержанный дистиллят
 'use strict';
-const VERSION = 5;          // номер выпуска приложения
+const VERSION = 6;          // номер выпуска приложения
 const DATA_VERSION = 1;     // номер версии структуры данных (см. CLAUDE.md)
 const LS_KEY = 'bochka.v1'; // не менять: по другому ключу старые данные не найдутся
 const M = window.Model;
@@ -10,15 +10,17 @@ const { SPIRITS, OAKS, CHARS, COLORS, FILLS } = M;
 // Шаги миграции: MIGRATIONS[n](d) переводит данные версии n-1 в версию n. Выпущенные шаги не менять.
 const MIGRATIONS = {};
 let S, readOnly = false;
+let loaded = 'ok'; // 'ok' | 'empty' — данных нет | 'unreadable' — прочитать не удалось (тогда предложим копию)
 
 function load() {
   const raw = localStorage.getItem(LS_KEY);
-  if (raw == null) return {};
+  if (raw == null) { loaded = 'empty'; return {}; }
   try {
     const d = JSON.parse(raw);
     if (d && typeof d === 'object' && !Array.isArray(d)) return d;
   } catch (e) { /* ниже */ }
   try { localStorage.setItem(LS_KEY + '.unreadable', raw); } catch (e) { /* нет места */ }
+  loaded = 'unreadable';
   return {};
 }
 function migrate(d) {
@@ -58,6 +60,97 @@ function save() {
   if (readOnly) return;
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); }
   catch (e) { toast('Не удалось сохранить: память телефона заполнена'); }
+  backupSoon();
+}
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// ---------- Резервные копии (IndexedDB) — так же, как в «Корзинке» ----------
+// После каждого изменения (через BK.delay после последнего) копия данных пишется в IndexedDB этого телефона:
+// «latest» — последняя, «day-ГГГГ-ММ-ДД» — по одной на день (хранятся BK.days последних дней),
+// «delete» — перед удалением бочки, «restore» — перед восстановлением, «found» — копия, найденная при запуске
+// без данных. Пустые данные не пишутся, чтобы не затереть хорошую копию. Копии — это сырой текст bochka.v1:
+// при восстановлении он кладётся в localStorage, и приложение перезапускается (load → migrate, как обычно).
+// От очистки данных браузера копии не спасают: IndexedDB очищается вместе с localStorage.
+const BK = { db: 'bochka-backup', store: 'copies', days: 7, delay: window.BOCHKA_BK_DELAY || 1500 };
+let bkTimer = null, bkDb = null;
+function bkOpen() {
+  return bkDb = bkDb || new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('IndexedDB недоступна'));
+    const q = indexedDB.open(BK.db, 1);
+    q.onupgradeneeded = () => q.result.createObjectStore(BK.store);
+    q.onsuccess = () => res(q.result);
+    q.onerror = () => rej(q.error);
+  }).catch(e => { bkDb = null; throw e; });
+}
+// fn(store) делает запросы; если вернёт запрос — его результат станет результатом транзакции
+const bkTx = (mode, fn) => bkOpen().then(db => new Promise((res, rej) => {
+  const tx = db.transaction(BK.store, mode);
+  let out; const r = fn(tx.objectStore(BK.store));
+  if (r) r.onsuccess = () => { out = r.result; };
+  tx.oncomplete = () => res(out);
+  tx.onerror = tx.onabort = () => rej(tx.error);
+}));
+const worthKeeping = d => !!(d && Array.isArray(d.barrels) && d.barrels.length);
+const dayKey = t => { const d = new Date(t); return `day-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function backupSoon() { clearTimeout(bkTimer); bkTimer = setTimeout(backupNow, BK.delay); }
+// Данные берутся в момент вызова (синхронно), запись идёт в фоне
+function backupNow(kind) {
+  clearTimeout(bkTimer); bkTimer = null;
+  if (readOnly || !worthKeeping(S)) return Promise.resolve(false);
+  const at = Date.now(), rec = { at, text: JSON.stringify(S), barrels: S.barrels.length,
+    tastings: S.barrels.reduce((n, b) => n + (b.tastings || []).length, 0), dataVersion: S.dataVersion };
+  return bkTx('readwrite', st => {
+    if (typeof kind === 'string') { st.put({ ...rec, id: kind, kind }, kind); return; }
+    st.put({ ...rec, id: 'latest', kind: 'latest' }, 'latest');
+    st.put({ ...rec, id: dayKey(at), kind: 'day' }, dayKey(at));
+    const keys = st.getAllKeys();
+    keys.onsuccess = () => keys.result.filter(k => String(k).startsWith('day-')).sort().reverse().slice(BK.days).forEach(k => st.delete(k));
+  }).then(() => { fillBackups(); return true; }).catch(() => false);
+}
+const bkList = () => bkTx('readonly', st => st.getAll()).then(l => (l || []).sort((a, b) => b.at - a.at || (b.kind === 'latest') - (a.kind === 'latest')));
+// Свернули или закрыли приложение — не ждём паузы, пишем сразу
+document.addEventListener('visibilitychange', () => { if (document.hidden && bkTimer) backupNow(); });
+addEventListener('pagehide', () => { if (bkTimer) backupNow(); });
+const BK_NAMES = { latest: 'Последнее изменение', delete: 'Перед удалением бочки', restore: 'Перед восстановлением копии', found: 'Найдена при запуске' };
+const bkName = c => BK_NAMES[c.kind] || (dayKey(Date.now()) === c.id ? 'Сегодня' : 'Конец дня');
+const bkWhen = t => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+const bkWhat = c => `${c.barrels} ${plural(c.barrels, 'бочка', 'бочки', 'бочек')}, ${c.tastings || 0} ${plural(c.tastings || 0, 'дегустация', 'дегустации', 'дегустаций')}`;
+// Список копий на экране «Резервные копии»: дописывается после отрисовки, чтобы не ждать IndexedDB
+function fillBackups() {
+  if (!$('#bklist')) return;
+  bkList().then(list => {
+    const el = $('#bklist'); if (!el) return;
+    el.innerHTML = list.length ? list.map(c => `<li><div><b>${esc(bkName(c))}</b><small>${esc(bkWhen(c.at))} · ${esc(bkWhat(c))}</small></div>
+      <button class="btn" data-bkrestore="${esc(c.id)}" data-ask="1">Восстановить</button></li>`).join('')
+      : '<li class="meta">Копий пока нет: первая появится после первого изменения.</li>';
+  }).catch(() => { const el = $('#bklist'); if (el) el.innerHTML = '<li class="meta">В этом браузере копии недоступны.</li>'; });
+}
+async function restoreCopy(id, ask) {
+  const c = (await bkList()).find(x => x.id === id);
+  if (!c) return toast('Копия не найдена');
+  if (ask && !confirm(`Заменить данные копией от ${bkWhen(c.at)} (${bkWhat(c)})? Текущие данные сохранятся в копию «Перед восстановлением копии».`)) return;
+  if (id !== 'restore') await backupNow('restore');
+  try { localStorage.setItem(LS_KEY, c.text); } catch (e) { return toast('Не удалось восстановить: ' + e.message); }
+  location.reload();
+}
+// Запуск без данных (или с нечитаемыми), а копия есть — предложить восстановить
+async function offerBackup() {
+  if (loaded === 'ok' || worthKeeping(S)) return;
+  const c = (await bkList().catch(() => [])).find(x => x.kind !== 'found');
+  if (!c) return;
+  // копия откладывается отдельно: если отказаться, новые изменения её не затрут
+  await bkTx('readwrite', st => { st.put({ ...c, id: 'found', kind: 'found' }, 'found'); });
+  const d = $('#dlg');
+  if (d.open) return;
+  d.innerHTML = `<div class="dlg">
+  <h3 tabindex="-1" autofocus>Найдена резервная копия</h3>
+  <p>${loaded === 'unreadable' ? 'Данные приложения не удалось прочитать.' : 'В приложении нет данных.'} На этом телефоне есть копия от ${esc(bkWhen(c.at))}: ${esc(bkWhat(c))}.</p>
+  <div class="row two">
+    <button class="btn" id="dlg-close">Не нужно</button>
+    <button class="btn primary" data-bkrestore="found">Восстановить</button>
+  </div>
+  <p class="meta">Копию можно восстановить и потом: «Резервные копии» внизу главного экрана.</p></div>`;
+  d.showModal();
 }
 
 // ---------- Помощники ----------
@@ -100,10 +193,11 @@ const fillName = n => (!Number.isFinite(n) || n < 1 ? '1-я' : n >= FILLS.length
 const swatch = c => `<i class="sw" style="background:${COLORS[Math.max(0, Math.min(COLORS.length - 1, Math.round(c)))].hex}"></i>`;
 
 // ---------- Экраны ----------
-// Адреса: #/ — список, #/new — новая бочка, #/b/<id> — бочка, #/b/<id>/edit, #/b/<id>/taste
+// Адреса: #/ — список, #/backups — резервные копии, #/new — новая бочка, #/b/<id> — бочка, #/b/<id>/edit, #/b/<id>/taste
 function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
   if (h[0] === 'new') return { view: 'edit' };
+  if (h[0] === 'backups') return { view: 'backups' };
   if (h[0] === 'b' && barrel(h[1])) return { view: h[2] === 'edit' ? 'edit' : h[2] === 'taste' ? 'taste' : 'barrel', b: barrel(h[1]) };
   return { view: 'home' };
 }
@@ -127,11 +221,27 @@ function render() {
   const r = route();
   document.body.dataset.view = r.view;
   $('#back').hidden = r.view === 'home';
-  $('#title').textContent = r.view === 'home' ? 'Бочка' : r.view === 'edit' ? (r.b ? 'Параметры бочки' : 'Новая бочка')
+  $('#title').textContent = r.view === 'home' ? 'Бочка' : r.view === 'backups' ? 'Резервные копии' : r.view === 'edit' ? (r.b ? 'Параметры бочки' : 'Новая бочка')
     : r.view === 'taste' ? 'Дегустация' : r.b.name || 'Бочка';
   $('#main').innerHTML = (readOnly ? '<div class="card warn">Эти данные сохранены более новой версией. Обновите страницу, чтобы открыть новую версию. Пока ничего не сохраняется.</div>' : '')
-    + (r.view === 'home' ? homeView() : r.view === 'edit' ? editView(r.b) : r.view === 'taste' ? tasteView(r.b) : barrelView(r.b));
+    + (r.view === 'home' ? homeView() : r.view === 'backups' ? backupsView() : r.view === 'edit' ? editView(r.b) : r.view === 'taste' ? tasteView(r.b) : barrelView(r.b));
   window.scrollTo(0, 0);
+  fillBackups();
+}
+
+function backupsView() {
+  const n = S.barrels.length, t = S.barrels.reduce((k, b) => k + b.tastings.length, 0);
+  return `
+    <section class="card">
+      <p class="meta first">Сейчас: ${n} ${plural(n, 'бочка', 'бочки', 'бочек')}, ${t} ${plural(t, 'дегустация', 'дегустации', 'дегустаций')}.
+        Всё хранится в памяти этого телефона.</p>
+      <p class="meta">Копия делается сама после каждого изменения и хранится на этом телефоне: последняя и по одной
+        за каждый из 7 последних дней, а также перед удалением бочки. Если при открытии данных нет или их не удалось
+        прочитать, приложение само предложит восстановить копию. Копии спасают от ошибок и случайного удаления,
+        но пропадут вместе с данными, если очистить данные браузера или удалить приложение.</p>
+    </section>
+    <section class="card"><h2>Копии</h2><ul class="bklist" id="bklist"><li class="meta">Загрузка…</li></ul></section>
+    <p class="meta ver">Версия приложения: ${VERSION}</p>`;
 }
 
 // Полоса готовности: зоны «рано / пробовать / готово / поздно / переэкстракт», отметка — сейчас
@@ -164,7 +274,8 @@ function homeView() {
       Приложение посчитает, когда начинать пробовать и когда наступит окно готовности, а по вашим
       дегустациям (цвет на глаз и вкус) уточнит прогноз и скажет: рано, готово или пора снимать.</p></section>`}
     <button class="btn primary wide big" id="new">+ Новая бочка</button>
-    ${done.length ? `<section class="card"><h2>Разлитые</h2><div class="done-list">${done.map(card).join('')}</div></section>` : ''}`;
+    ${done.length ? `<section class="card"><h2>Разлитые</h2><div class="done-list">${done.map(card).join('')}</div></section>` : ''}
+    <button class="btn wide" id="backups">Резервные копии</button>
 }
 
 function barrelView(b) {
@@ -399,6 +510,9 @@ document.addEventListener('click', e => {
   }
   if (btn.id === 'back') return back();
   if (btn.id === 'new') return go('#/new');
+  if (btn.id === 'backups') return go('#/backups');
+  if (btn.id === 'dlg-close') return $('#dlg').close();
+  if (btn.dataset.bkrestore) return restoreCopy(btn.dataset.bkrestore, !!btn.dataset.ask);
   if (btn.dataset.open) return go(`#/b/${btn.dataset.open}`);
   if (!r.b) return;
   const b = r.b;
@@ -413,7 +527,8 @@ document.addEventListener('click', e => {
     save(); return render();
   }
   if (btn.id === 'delete') {
-    if (!confirm(`Удалить «${b.name}» вместе с дегустациями?`)) return;
+    if (!confirm(`Удалить «${b.name}» вместе с дегустациями? Перед удалением делается резервная копия.`)) return;
+    backupNow('delete'); // данные берутся сразу, до удаления
     S.barrels = S.barrels.filter(x => x !== b);
     save(); return leave('#/');
   }
@@ -441,5 +556,6 @@ window.addEventListener('popstate', render);
 S = migrate(load());
 ensureState();
 render();
-window.__bochka = { get state() { return S; }, VERSION, DATA_VERSION, render, today };
+offerBackup().catch(() => {});
+window.__bochka = { get state() { return S; }, VERSION, DATA_VERSION, render, today, backupNow, bkList };
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
